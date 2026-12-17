@@ -67,3 +67,5 @@ test-results/
 *.bak
 *.tmp
 .cache/
+*.vsix
+media/session.jsonl
