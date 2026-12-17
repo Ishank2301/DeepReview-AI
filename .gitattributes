@@ -1,0 +1,8 @@
+# Keep checkouts consistent with Prettier and the command-line test fixtures.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary
+*.vsix binary
