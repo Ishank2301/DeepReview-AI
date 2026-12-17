@@ -1,0 +1,15 @@
+**/*
+!package.json
+!README.md
+!CHANGELOG.md
+!media/icon.svg
+!media/panel.js
+!media/panel.css
+!media/session.jsonl
+!dist/extension.cjs
+!dist/worker.cjs
+!dist/hook.cjs
+!dist/TypeScript-LICENSE.txt
+!dist/TypeScript-ThirdPartyNoticeText.txt
+!dist/QuickJS-LICENSE.txt
+!dist/QuickJS-core-LICENSE.txt
