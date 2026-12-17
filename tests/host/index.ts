@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { realpath, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import * as vscode from 'vscode';
+import type { Report } from '../../packages/contracts';
+
+const filename = 'fixture.ts';
+
+async function review(command: string): Promise<Report> {
+  const report = await vscode.commands.executeCommand<Report | undefined>('deepreview.' + command);
+  assert.ok(report, command + ' did not return a report');
+  assert.ok(report.digest, command + ' did not identify its snapshot');
+  return report;
+}
+
+function checkFindings(report: Report, lines: number[]): void {
+  assert.deepEqual(report.excluded, []);
+  const findings = [...report.findings].sort((a, b) => a.line - b.line);
+  assert.deepEqual(
+    findings.map((f) => f.line),
+    lines,
+  );
+  for (const finding of findings) {
+    assert.equal(finding.path, filename);
+    assert.equal(finding.status, 'introduced');
+    assert.equal(finding.rule, finding.line === 2 ? 'correctness.async-foreach' : 'privacy.sensitive-log');
+  }
+}
+
+// Diagnostic delivery across the host boundary can lag command completion.
+async function checkDiagnostics(uri: vscode.Uri, expected: number[]): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  let lines: number[];
+  do {
+    lines = vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.source === 'DeepReview')
+      .map((d) => d.range.start.line + 1)
+      .sort((a, b) => a - b);
+    if (lines.length === expected.length && lines.every((n, i) => n === expected[i])) return;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.deepEqual(lines, expected, 'DeepReview diagnostics on the fixture');
+}
+
+/** Entry point loaded by the desktop extension test runner. */
+export async function run(): Promise<void> {
+  const fixture = process.env.DEEPREVIEW_HOST_FIXTURE;
+  assert.ok(fixture, 'Use scripts/test-host.mjs to prepare an isolated fixture');
+  const folders = vscode.workspace.workspaceFolders;
+  assert.ok(folders && folders.length === 1);
+  assert.equal(await realpath(folders[0].uri.fsPath), await realpath(fixture));
+  assert.ok(vscode.workspace.isTrusted);
+
+  const extension = vscode.extensions.getExtension('ishank2301.deepreview-ai');
+  assert.ok(extension, 'Missing extension under development');
+  await extension.activate();
+  assert.ok(extension.isActive);
+  const commands = await vscode.commands.getCommands(true);
+  for (const name of ['review', 'staged', 'file', 'clear', 'sample', 'show', 'ai', 'validate']) {
+    assert.ok(commands.includes('deepreview.' + name), 'Missing command ' + name);
+  }
+
+  await vscode.commands.executeCommand('deepreview.show');
+  const uri = vscode.Uri.joinPath(folders[0].uri, filename);
+  const doc = await vscode.workspace.openTextDocument(uri);
+  assert.equal(doc.isDirty, false);
+  assert.equal(doc.lineAt(2).text.trim(), 'console.log(password);');
+  await vscode.window.showTextDocument(doc);
+
+  const staged = await review('staged');
+  checkFindings(staged, [2]);
+  await checkDiagnostics(uri, []); // The index is not the open buffer.
+  const working = await review('review');
+  checkFindings(working, [2, 3]);
+  assert.notEqual(staged.digest, working.digest);
+  await checkDiagnostics(uri, [2, 3]);
+
+  // Replace the async loop only in memory and move the remaining issue down a line.
+  try {
+    const editor = await vscode.window.showTextDocument(doc);
+    const changed = await editor.edit((edit) =>
+      edit.replace(doc.lineAt(1).range, '  // Unsaved change\n  void rows.length;'),
+    );
+    assert.ok(changed && doc.isDirty);
+    await checkDiagnostics(uri, []);
+    await vscode.window.showTextDocument(doc);
+    const active = await review('file');
+    checkFindings(active, [4]);
+    assert.notEqual(active.digest, working.digest);
+    await checkDiagnostics(uri, [4]);
+    await vscode.commands.executeCommand('deepreview.clear');
+    await checkDiagnostics(uri, []);
+  } finally {
+    if (doc.isDirty) {
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand('workbench.action.files.revert');
+    }
+  }
+  assert.equal(doc.isDirty, false);
+  const sample = await review('sample');
+  assert.ok(
+    sample.findings.some((f) => f.rule === 'privacy.public-fields' && f.fixable),
+    'The sample should demonstrate a proposed fix for a public field contract',
+  );
+  const receipt =
+    await vscode.commands.executeCommand<import('../../packages/session').PublicReceipt>(
+      'deepreview.validate',
+    );
+  assert.ok(receipt, 'Missing validation receipt in desktop host');
+  assert.equal(receipt.status, 'passed', receipt.reason);
+  assert.equal(receipt.snapshotDigest, sample.digest);
+  assert.equal(receipt.before, 'failed');
+  assert.equal(receipt.after, 'passed');
+  assert.ok(receipt.cases >= 3);
+  assert.ok(!Object.hasOwn(receipt, 'proposed'));
+  await vscode.commands.executeCommand('deepreview.clear');
+  await writeFile(join(dirname(fixture), 'passed'), 'ok', { flag: 'wx' });
+}
