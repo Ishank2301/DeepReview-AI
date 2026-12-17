@@ -1,0 +1,532 @@
+(() => {
+  'use strict';
+  const host = acquireVsCodeApi();
+  const root = document.getElementById('root');
+  let state,
+    search = '',
+    activityQuery = '',
+    severity = 'all',
+    pageSize = 50;
+  const expanded = new Set();
+  const send = (action, id) => host.postMessage({ action, id });
+  const el = (tag, cls = '', text = '') => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  };
+  const group = (cls, ...children) => {
+    const n = el('div', cls);
+    n.append(...children.filter(Boolean));
+    return n;
+  };
+  function btn(label, action, style = '', id) {
+    const n = el('button', style, label);
+    n.type = 'button';
+    n.addEventListener('click', () => (typeof action === 'function' ? action() : send(action, id)));
+    return n;
+  }
+  function field(label, value, update) {
+    const n = el('input');
+    n.type = 'search';
+    n.placeholder = label;
+    n.value = value;
+    n.setAttribute('aria-label', label);
+    n.addEventListener('input', () => update(n.value));
+    return n;
+  }
+  function summary(title, detail) {
+    return group('note', el('strong', '', title), el('p', 'muted', detail));
+  }
+  const line = (t) => el('p', 'muted', t);
+  function receiptView(r) {
+    const success = r.status === 'passed';
+    const card = group(
+      'validation ' + r.status,
+      el(
+        'strong',
+        '',
+        success
+          ? 'Field contract verified'
+          : r.status === 'failed'
+            ? 'Validation failed'
+            : 'Patch unverified',
+      ),
+      line(r.reason),
+      group(
+        'two',
+        group('result', el('small', 'eyebrow', 'Before'), el('strong', '', r.before)),
+        group('result', el('small', 'eyebrow', 'Proposed'), el('strong', '', r.after)),
+      ),
+      line(r.cases + ' synthetic cases · QuickJS WebAssembly'),
+    );
+    const more = el('details');
+    more.append(el('summary', '', 'Validation details'));
+    for (const check of r.checks) more.append(line(check));
+    for (const [key, value] of [
+      ['Snapshot', r.snapshotDigest],
+      ['Candidate', r.patchDigest],
+      ['Runtime', r.environmentDigest],
+    ]) {
+      if (value) more.append(el('small', 'eyebrow', key), el('code', '', value));
+    }
+    card.append(
+      more,
+      line('Only the selected field mapping was checked. Application behavior remains unverified.'),
+    );
+    return card;
+  }
+  // Derive this view from the exact outgoing bytes. Never render source as HTML.
+  function excerpts(body) {
+    const message = JSON.parse(body).messages.find((m) => m.role === 'user');
+    const data = JSON.parse(message.content);
+    const block = el('div', 'payload');
+    for (const [name, rows] of [
+      ['Before', data.before],
+      ['Current', data.after],
+    ]) {
+      if (!rows.length) continue;
+      const pre = el('pre', '', rows.map(([n, code]) => n + '  ' + code).join('\n'));
+      pre.tabIndex = 0;
+      pre.setAttribute('aria-label', name + ' excerpt');
+      block.append(el('strong', '', name), pre);
+    }
+    for (const c of data.contracts)
+      block.append(line(c.function + ' · Public fields · ' + c.expectedKeys.join(', ')));
+    for (const h of data.staticHints) block.append(line('Line ' + h.line + ' · ' + h.rule));
+    return block;
+  }
+  function enhanced() {
+    const extra = state.extra;
+    if (!extra || state.stale) return;
+    const section = el('section', 'local-ai');
+    if (extra.task) {
+      const live = el('strong', '', extra.task + '…');
+      live.setAttribute('role', 'status');
+      section.append(group('between', live, btn('Cancel', 'cancelTask', 'link')));
+    } else if (extra.plan) {
+      const p = extra.plan;
+      const exact = el('details', 'payload');
+      const body = el('pre', '', p.body);
+      body.tabIndex = 0;
+      exact.append(el('summary', '', 'Exact request body'), body);
+      section.append(
+        el('span', 'eyebrow', 'Before sharing · Local only'),
+        el('h2', '', p.model),
+        el('span', 'path', p.file),
+        line(p.lines + ' current lines · ' + (p.truncated ? 'Context limited' : 'Selected context')),
+        line(
+          'Review the identifiers and syntax below. Approval is for this request only and expires in four minutes.',
+        ),
+        excerpts(p.body),
+        exact,
+        group(
+          'row',
+          btn('Review with Ollama', 'sendAI', 'primary', p.token),
+          btn('Discard', 'cancelTask', 'link'),
+        ),
+      );
+    } else {
+      const a = extra.advisory;
+      section.append(
+        group(
+          'between',
+          el('strong', '', 'Local AI review'),
+          btn(a ? 'Review again' : 'Preview request', 'ai', 'link'),
+        ),
+      );
+      if (!a)
+        section.append(
+          line('Optional · Inspect the request before sharing one file’s redacted context with Ollama.'),
+        );
+      else {
+        section.append(
+          el('span', 'path', a.file + ' · ' + a.model),
+          line('Advisory only. Line references were checked. Verify each interpretation independently.'),
+        );
+        if (a.truncated) section.append(line('Only part of the change fit the context budget.'));
+        if (!a.suggestions.length)
+          section.append(line('The model returned no suggestions for this context.'));
+        a.suggestions.forEach((s, i) =>
+          section.append(
+            group(
+              'suggestion',
+              el('strong', '', s.title),
+              el('p', '', s.detail),
+              el('code', 'citation', s.evidence),
+              line(s.remediation),
+              btn('Inspect line ' + s.line, 'aiLine', 'link', String(i)),
+            ),
+          ),
+        );
+      }
+    }
+    root.append(section);
+  }
+  function issue(f) {
+    const box = el('details', 'finding ' + f.severity);
+    const title = el('summary');
+    const status = f.status === 'unknown' ? 'Newness unknown' : f.status;
+    title.append(
+      group('row', el('span', 'tag ' + f.severity, f.severity), el('small', 'muted', status)),
+      el('strong', 'issue', f.title),
+      el('span', 'path', f.path + ' · ' + f.line + ':' + f.column),
+    );
+    box.append(
+      title,
+      el('p', '', f.detail),
+      el('small', 'eyebrow', 'Evidence · ' + f.confidence + ' confidence'),
+      line(f.evidence),
+      el('small', 'eyebrow', 'Next step'),
+      el('p', '', f.remediation),
+      el('code', '', f.rule),
+    );
+    const actions = group(
+      'row actions',
+      btn('Open line', 'open', '', f.id),
+      btn('Draft prompt', 'guide', '', f.id),
+    );
+    const receipt = state.extra?.receipts.find((r) => r.findingId === f.id);
+    if (f.fixable) {
+      actions.append(btn('Preview fix', 'preview', '', f.id));
+      if (!state.extra?.task)
+        actions.append(
+          btn(receipt ? 'Validate again' : 'Validate in isolation', 'validate', 'primary', f.id),
+        );
+    }
+    if (!state.stale) box.append(actions);
+    if (receipt && !state.stale) box.append(receiptView(receipt));
+    box.open = expanded.has(f.id) || !!receipt;
+    box.ontoggle = () => {
+      if (box.isConnected) box.open ? expanded.add(f.id) : expanded.delete(f.id);
+    };
+    return box;
+  }
+  function review() {
+    const r = state.report;
+    const controls = group(
+      'section',
+      btn(state.busy ? 'Reviewing…' : 'Review working changes', 'review', 'primary wide'),
+      group('two', btn('Staged', 'staged'), btn('Active file', 'file')),
+    );
+    controls.querySelectorAll('button').forEach((b) => (b.disabled = state.busy));
+    if (state.busy) controls.append(btn('Cancel review', 'clear', 'link'));
+    root.append(controls);
+    if (!r && !state.busy) {
+      root.append(
+        group(
+          'section intro',
+          el('h2', '', 'Check a change before you commit.'),
+          line(
+            'Review tracked JS and TS changes against HEAD, including unsaved editor text. Use Active file for an untracked file.',
+          ),
+          btn('Explore a sample review →', 'sample', 'link'),
+        ),
+      );
+    }
+    if (r) {
+      const mode = {
+        changes: 'Working changes',
+        file: 'Active file',
+        staged: 'Staged snapshot',
+        sample: 'Sample · fictional data',
+      }[state.mode];
+      const count = r.findings.length;
+      root.append(
+        group(
+          'section',
+          group('between', el('span', 'eyebrow', mode), btn('Clear', 'clear', 'link')),
+          el(
+            'h2',
+            '',
+            count +
+              ' finding' +
+              (count === 1 ? '' : 's') +
+              ' · ' +
+              state.count +
+              ' file' +
+              (state.count === 1 ? '' : 's'),
+          ),
+          el('span', 'path', 'Snapshot ' + r.digest.slice(0, 12)),
+        ),
+      );
+      if (state.stale)
+        root.append(
+          summary('Review out of date', 'A source changed. Run the review again before opening a finding.'),
+        );
+      if (r.excluded.length || state.unknown)
+        root.append(
+          summary(
+            'Limited coverage',
+            r.excluded.length +
+              ' exclusions · ' +
+              state.unknown +
+              ' unknown baselines. Expand Coverage for details.',
+          ),
+        );
+      if (!state.count)
+        root.append(
+          line('No matching files in this selection. Check exclusions, or review the active file.'),
+        );
+      else if (!count) root.append(line('No findings from the completed checks. Other risks may remain.'));
+      if (state.count) enhanced();
+      if (count) {
+        const results = el('section');
+        const show = () => {
+          const findings = r.findings.filter(
+            (f) =>
+              severity === 'all' ||
+              (severity === 'new' && f.status === 'introduced') ||
+              f.severity === severity,
+          );
+          results.replaceChildren(...findings.map(issue));
+          if (!findings.length) results.append(line('No matching findings.'));
+        };
+        const options = el('select');
+        options.setAttribute('aria-label', 'Filter findings');
+        for (const [value, label] of [
+          ['all', 'All findings'],
+          ['new', 'Introduced only'],
+          ['high', 'High impact'],
+          ['medium', 'Medium impact'],
+        ]) {
+          const op = el('option', '', label);
+          op.value = value;
+          options.append(op);
+        }
+        options.value = severity;
+        options.onchange = () => {
+          severity = options.value;
+          show();
+        };
+        show();
+        root.append(options, results);
+      }
+      const scope = el('details', 'coverage');
+      scope.append(
+        el('summary', '', 'Coverage · ' + r.excluded.length + ' exclusions'),
+        line('Configured checks · ' + (r.checks.join(', ') || 'None')),
+      );
+      for (const x of r.excluded) scope.append(line(x.path + ' · ' + x.reason));
+      root.append(scope);
+    }
+    const rules = el('details', 'coverage');
+    rules.append(
+      el('summary', '', 'Public field contracts · ' + state.contracts.length),
+      line(
+        'Define the exact keys a top-level function should return. Contracts are approved here, never loaded from repository code.',
+      ),
+    );
+    for (const c of state.contracts)
+      rules.append(line(c.path + ' / ' + c.functionName + ' → ' + c.allowed.join(', ')));
+    rules.append(btn('Set for active file', 'contract', 'link'));
+    if (state.contracts.length) rules.append(btn('Remove contract', 'removeContract', 'link'));
+    root.append(
+      rules,
+      line(
+        'Static review runs locally. Model requests and field validation are optional. No automatic writes or project scripts.',
+      ),
+    );
+  }
+  function activity() {
+    const a = state.activity;
+    root.append(
+      group(
+        'section',
+        el('h2', '', a.recording ? 'Tracking · partial coverage' : 'Agent activity'),
+        line(
+          a.recording
+            ? 'Tool hooks only. Missing events, approvals and process results remain unknown. Stop ends recording and leaves the CLI open.'
+            : 'Track one new Claude Code session or open a minimized DeepReview JSONL file. No transcript scraping.',
+        ),
+        a.recording
+          ? btn('Stop tracking', 'stop', 'primary wide')
+          : btn('Start tracked session', 'start', 'primary wide'),
+        !a.recording && btn('Import minimized JSONL', 'import', 'link'),
+      ),
+    );
+    if (!a.total) {
+      root.append(
+        line(
+          a.recording
+            ? 'Waiting for the first tool event. Hook compatibility has not been established.'
+            : 'No activity loaded. Code review works independently.',
+        ),
+      );
+      return;
+    }
+    root.append(
+      group(
+        'section',
+        el(
+          'span',
+          'eyebrow',
+          { sample: 'Sample data', observer: 'Provider reports', import: 'Imported · unverified' }[a.source] +
+            ' · ' +
+            a.total,
+        ),
+        el('h2', '', 'Session summary'),
+        ...a.summary.split(' • ').map((text) => {
+          const split = text.indexOf(' [');
+          if (split < 0) return line(text);
+          const row = line(text.slice(0, split) + ' ');
+          for (const id of text.slice(split + 2, -1).split(', ')) {
+            if (id === '…') continue;
+            row.append(
+              btn(
+                id,
+                () => {
+                  activityQuery = id;
+                  root.querySelector('input').value = id;
+                  refresh();
+                  list.scrollIntoView({ block: 'nearest' });
+                },
+                'link',
+              ),
+            );
+          }
+          return row;
+        }),
+      ),
+    );
+    if (!a.recording)
+      root.append(
+        group(
+          'row',
+          a.source !== 'sample' && btn('Save locally', 'save'),
+          btn('Export', 'export'),
+          btn('Clear', 'forget'),
+        ),
+      );
+    const list = el('section');
+    function refresh() {
+      const filtered = a.events
+        .filter((e) =>
+          [e.label, e.kind, e.time].join(' ').toLowerCase().includes(activityQuery.toLowerCase()),
+        )
+        .reverse();
+      list.replaceChildren();
+      for (const e of filtered.slice(0, pageSize)) {
+        const parts = e.label.split(' · ');
+        list.append(
+          group(
+            'event',
+            el('small', 'path', e.time.slice(0, 19).replace('T', ' ') + ' · ' + e.phase),
+            el('p', '', parts.slice(1).join(' · ')),
+            el('small', 'muted', parts[0]),
+          ),
+        );
+      }
+      if (filtered.length > pageSize)
+        list.append(
+          btn(
+            'Load 50 more',
+            () => {
+              pageSize += 50;
+              refresh();
+            },
+            'link',
+          ),
+        );
+      if (!filtered.length) list.append(line('No matching events.'));
+    }
+    refresh();
+    root.append(
+      field('Filter events or permissions', activityQuery, (q) => {
+        activityQuery = q;
+        pageSize = 50;
+        refresh();
+      }),
+      list,
+    );
+  }
+  function library() {
+    const a = state.activity;
+    root.append(
+      group(
+        'section',
+        el('h2', '', 'Session library'),
+        line(
+          'Saved on this device · 30 days · ' +
+            a.entries.length +
+            ' of 50 sessions. Expiry is checked on access.',
+        ),
+      ),
+    );
+    if (a.unreadable)
+      root.append(
+        summary('Unreadable records', a.unreadable + ' saved sessions could not be authenticated.'),
+      );
+    const list = el('section');
+    function refresh() {
+      list.replaceChildren();
+      for (const entry of a.entries) {
+        const date = new Date(entry.at).toLocaleString();
+        if (![date, entry.summary, entry.source].join(' ').toLowerCase().includes(search.toLowerCase()))
+          continue;
+        list.append(
+          group(
+            'finding',
+            el('strong', '', date),
+            line(entry.source + ' · ' + entry.count + ' events'),
+            line(entry.summary.slice(0, 220) + (entry.summary.length > 220 ? '…' : '')),
+            group(
+              'row',
+              btn('View', 'openSession', '', entry.id),
+              btn('Delete', 'deleteSession', 'link', entry.id),
+            ),
+          ),
+        );
+      }
+      if (!list.children.length)
+        list.append(
+          line(search ? 'No sessions match.' : 'Save a stopped or imported timeline from Activity.'),
+        );
+    }
+    refresh();
+    root.append(
+      field('Search saved summaries', search, (q) => {
+        search = q;
+        refresh();
+      }),
+      list,
+      btn('Refresh library', 'history', 'link'),
+    );
+  }
+  window.addEventListener('message', (e) => {
+    if (!e.data?.tab) return;
+    const previous = state?.tab,
+      focused = document.activeElement;
+    const query = focused?.tagName === 'INPUT' ? focused : null,
+      cursor = query?.selectionStart;
+    state = e.data;
+    root.replaceChildren();
+    const nav = el('nav');
+    for (const [label, action, tab] of [
+      ['Review', 'reviewTab', 'review'],
+      ['Activity', 'activityTab', 'activity'],
+      ['Library', 'history', 'library'],
+    ]) {
+      const t = btn(label, action, tab === state.tab ? 'active' : '');
+      if (tab === state.tab) t.setAttribute('aria-current', 'page');
+      nav.append(t);
+    }
+    root.append(
+      nav,
+      group(
+        'between top',
+        el('span', 'eyebrow', 'DeepReview  /  Local'),
+        btn(state.activity.recording ? '● Tracking' : 'Tracking off', 'activityTab', 'link'),
+      ),
+    );
+    if (state.problem) root.append(summary('Action unavailable', state.problem));
+    ({ review, activity, library })[state.tab]();
+    if (previous !== state.tab) window.scrollTo(0, 0);
+    else if (query) {
+      const n = root.querySelector('input');
+      n?.focus({ preventScroll: true });
+      n?.setSelectionRange(cursor, cursor);
+    }
+  });
+  send('ready');
+})();
