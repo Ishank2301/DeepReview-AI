@@ -1,303 +1,124 @@
-# AI Reviewer Agent
+# DeepReview AI
 
-AI-powered SaaS that analyzes websites, blogs, landing pages, and customer reviews — delivering summaries, SEO insights, UX feedback, sentiment analysis, and actionable recommendations.
+**0.2.0 · Local preview for VS Code desktop**
 
----
+Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
 
-## Table of Contents
+## Quick start from GitHub
 
-- [Overview](#overview)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
-- [Environment Variables](#environment-variables)
-- [Running Locally](#running-locally)
-- [Running with Docker](#running-with-docker)
-- [API Reference](#api-reference)
-- [Deployment](#deployment)
-- [Roadmap](#roadmap)
+Install Git, Node.js 24 with npm 11, and VS Code desktop 1.100 or later. If you use a Node version manager, the repository includes a `.nvmrc` file. Run these commands in a terminal.
 
----
+~~~sh
+git clone https://github.com/Ishank2301/DeepReview-AI.git
+cd DeepReview-AI
+npm ci --ignore-scripts --no-audit --no-fund
+npm run package
+~~~
 
-## Overview
+The build creates `dist/deepreview-ai.vsix` and `dist/cli.cjs`. The extension package, compiled files and dependencies are generated locally. No API key, `.env` file, database, Docker installation or model is required for the sample or built-in checks.
 
-AI Reviewer Agent takes a URL or raw text as input and produces a structured analysis report including:
+## Try the extension
 
-- **Summary** — what the page/content is about
-- **Strengths & Weaknesses** — objective evaluation
-- **Sentiment Analysis** — tone and emotional signals
-- **SEO Insights** — meta tags, keyword density, heading structure
-- **UX Feedback** — layout, readability, CTAs
-- **Actionable Recommendations** — prioritized next steps
+1. From the Extensions menu in VS Code desktop, choose **Install from VSIX…** and select the DeepReview package. This is a locally built, unsigned preview.
+2. Open a single trusted local folder. Use the shield icon in the Activity Bar or run **DeepReview: Open Review Workspace** from the Command Palette.
+3. Select **Explore a sample review**. Expand the public response finding and choose **Preview fix** to inspect a read-only diff. Choose **Validate in isolation** to compare the original and proposed mappings on four synthetic inputs. The sample also loads ten fictional events when the current timeline is empty.
+4. Choose **Activity** and filter for `permission`. A request without a call ID stays unlinked. A completed shell tool alone cannot establish that the tests passed.
 
----
+No other VS Code extensions are required. The preview targets VS Code 1.100 or later. Git must be available on PATH for repository comparisons. Tracked Claude sessions additionally need a standalone Node executable and a compatible interactive Claude CLI.
 
-## Tech Stack
+## Choose the source
 
-### Frontend
-| Tool | Purpose |
-|------|---------|
-| Next.js 14 (App Router) | React framework |
-| TypeScript | Type safety |
-| Tailwind CSS | Utility-first styling |
-| shadcn/ui | Component library |
-| Zustand | Client state management |
-| React Query (TanStack) | Server state + caching |
+| Action | Input and baseline |
+| --- | --- |
+| Review working changes | Tracked JS/TS disk changes and unsaved editor buffers compared to HEAD. Untracked files are excluded. |
+| Staged | Index compared to HEAD. Open a finding to inspect the staged copy in a virtual document. No worktree diagnostics are published for this mode. |
+| Active file | One existing JS/TS file in this workspace, including untracked files. If Git cannot provide a baseline, newness is unknown. |
+| Public field contracts | Enter the top-level function name and exact public keys for the current file. The contract is stored in VS Code workspace state. |
 
-### Backend
-| Tool | Purpose |
-|------|---------|
-| FastAPI | REST API framework |
-| Python 3.11+ | Backend language |
-| SQLAlchemy | ORM |
-| PostgreSQL | Primary database |
-| Pydantic v2 | Schema validation |
-| Alembic | Database migrations |
+Review results label new, existing and unknown findings. A source edit invalidates diagnostics. Opening a finding or preview rechecks the captured content. Use **Draft prompt** for an editable local note. Nothing is sent to a coding agent.
 
-### AI / Scraping
-| Tool | Purpose |
-|------|---------|
-| OpenAI API | LLM inference |
-| Playwright | Headless browser scraping |
-| BeautifulSoup4 | HTML parsing |
+### Example contract
 
-### DevOps
-| Tool | Purpose |
-|------|---------|
-| Docker + Docker Compose | Local dev containerization |
-| Vercel | Frontend deployment |
-| Railway | Backend deployment |
+On a TypeScript file with a function like the following, set the function to `publicProfile` and the fields to `id, name`.
 
----
+~~~ts
+export function publicProfile(p: {id: string, name: string, internalNote: string}) {
+  return {id: p.id, name: p.name, internalNote: p.internalNote};
+}
+~~~
 
-## Project Structure
+The rule checks explicit object returns. It can preview removal of one extra property in simple cases. Ambiguous functions, computed keys, spreads and nontrivial returns are unsupported. Static revalidation checks parsing and resulting findings. **DeepReview never applies these proposals, saves source files, commits or pushes.**
 
-```
-ai-reviewer-agent/
-├── frontend/                        # Next.js App Router frontend
-│   ├── src/
-│   │   ├── app/                     # App Router pages
-│   │   │   ├── layout.tsx           # Root layout
-│   │   │   ├── page.tsx             # Landing page
-│   │   │   ├── dashboard/           # Dashboard route
-│   │   │   │   └── page.tsx
-│   │   │   ├── analyze/             # Analyze route
-│   │   │   │   └── page.tsx
-│   │   │   ├── reviews/             # Reviews route
-│   │   │   │   └── page.tsx
-│   │   │   └── auth/                # Auth routes
-│   │   │       ├── login/page.tsx
-│   │   │       └── register/page.tsx
-│   │   ├── components/
-│   │   │   ├── layout/              # Sidebar, Navbar, Shell
-│   │   │   │   ├── Sidebar.tsx
-│   │   │   │   ├── Navbar.tsx
-│   │   │   │   └── AppShell.tsx
-│   │   │   ├── features/
-│   │   │   │   ├── analyzer/        # URL analyzer components
-│   │   │   │   │   ├── AnalyzerForm.tsx
-│   │   │   │   │   ├── AnalysisResult.tsx
-│   │   │   │   │   └── AnalysisSkeleton.tsx
-│   │   │   │   ├── reviews/         # Review analysis components
-│   │   │   │   │   ├── ReviewInput.tsx
-│   │   │   │   │   └── ReviewResult.tsx
-│   │   │   │   └── dashboard/       # Dashboard widgets
-│   │   │   │       ├── StatsCard.tsx
-│   │   │   │       ├── RecentAnalyses.tsx
-│   │   │   │       └── SentimentChart.tsx
-│   │   │   └── ui/                  # shadcn/ui components (auto-generated)
-│   │   ├── hooks/                   # Custom React hooks
-│   │   │   ├── useAnalysis.ts
-│   │   │   └── useReviews.ts
-│   │   ├── lib/                     # Utilities
-│   │   │   ├── api.ts               # Axios instance
-│   │   │   ├── queryClient.ts       # React Query config
-│   │   │   └── utils.ts             # Helper functions
-│   │   ├── store/                   # Zustand stores
-│   │   │   └── analysisStore.ts
-│   │   └── types/                   # TypeScript interfaces
-│   │       ├── analysis.ts
-│   │       └── review.ts
-│   ├── public/
-│   ├── .env.local.example
-│   ├── next.config.js
-│   ├── tailwind.config.ts
-│   ├── tsconfig.json
-│   └── package.json
-│
-├── backend/                         # FastAPI backend
-│   ├── app/
-│   │   ├── main.py                  # FastAPI entry point
-│   │   ├── api/
-│   │   │   └── v1/
-│   │   │       ├── router.py        # Aggregated router
-│   │   │       └── routes/
-│   │   │           ├── analysis.py  # /analyze endpoints
-│   │   │           ├── reviews.py   # /reviews endpoints
-│   │   │           └── health.py    # /health endpoint
-│   │   ├── core/
-│   │   │   ├── config.py            # Settings via pydantic-settings
-│   │   │   └── dependencies.py      # Shared DI (db session, etc.)
-│   │   ├── db/
-│   │   │   ├── base.py              # SQLAlchemy Base
-│   │   │   └── session.py           # DB engine + session factory
-│   │   ├── models/                  # SQLAlchemy ORM models
-│   │   │   ├── analysis.py
-│   │   │   └── review.py
-│   │   ├── schemas/                 # Pydantic request/response schemas
-│   │   │   ├── analysis.py
-│   │   │   └── review.py
-│   │   ├── services/
-│   │   │   ├── ai/
-│   │   │   │   ├── base.py          # Abstract AI service
-│   │   │   │   ├── openai_service.py
-│   │   │   │   └── prompts.py       # Prompt templates
-│   │   │   └── scraper/
-│   │   │       ├── playwright_scraper.py
-│   │   │       └── parser.py        # BeautifulSoup parsing
-│   │   └── utils/
-│   │       └── text.py              # Text cleanup helpers
-│   ├── alembic/                     # DB migrations
-│   │   ├── env.py
-│   │   └── versions/
-│   ├── tests/
-│   │   ├── test_analysis.py
-│   │   └── test_reviews.py
-│   ├── .env.example
-│   ├── alembic.ini
-│   ├── Dockerfile
-│   └── requirements.txt
-│
-├── docker-compose.yml               # Full stack local dev
-├── .gitignore
-└── README.md
-```
+### Validate a proposed fix in isolation
 
----
+Expand a fixable finding, choose **Validate in isolation** and confirm **Validate copies**. The built-in sample skips the confirmation. Validation works offline without Ollama, Docker or your project's dependencies.
 
-## Getting Started
+The validator reconstructs the same proposal as **Preview fix**. It requires a single approved field contract in the file and a simple return mapping like the example above. It extracts only the selected mapping, checks its syntax and runs it before and after the change in two fresh QuickJS WebAssembly instances. The guest receives synthetic plain objects and has no host APIs, file access, network or module loader. Each run has a 4 MiB guest heap, 128 KiB stack and 500 ms execution budget. A separate worker limits the overall task.
 
-### Prerequisites
+A passing result means all four original outputs included the extra field and every proposed output preserved exactly the approved keys and values. Expand **Validation details** to see the checks and fingerprints for the snapshot, candidate and runtime. Unsupported or incomplete checks stay unverified. The check cannot establish behavior with getters, callers, side effects or real application data. No project tests, install scripts or model-generated code run.
 
-- Node.js 18+
-- Python 3.11+
-- PostgreSQL 15+ (or Docker)
-- OpenAI API key
-- Playwright browsers: `playwright install chromium`
+### Optional contextual AI review
 
-### Clone
+1. Start a trusted local Ollama service with an installed GGUF chat model supporting structured output and local model selection. DeepReview contacts only `127.0.0.1:11434` for model review. It never downloads a model or falls back to a hosted service. See Ollama's [structured output guide](https://docs.ollama.com/capabilities/structured-outputs) and [cloud controls](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+2. Run a review and choose **Preview request**. Select a file and model if prompted. Looking up installed models sends no source. Inspect the numbered excerpts and expand **Exact request body** to see everything that would be sent.
+3. Choose **Review with Ollama** and **Send once** to submit the preview. You can discard it or cancel the task. The preview expires after four minutes. Cancellation cannot retract a request already delivered. A changed snapshot requires a fresh review.
+4. Use **Inspect line** to check the quoted code. Up to three suggestions appear separately from rule findings. DeepReview checks their structure, line numbers and quoted excerpts. You still need to verify the interpretation. A rejected or empty response does not indicate that the change is safe.
 
-```bash
-git clone https://github.com/yourname/ai-reviewer-agent.git
-cd ai-reviewer-agent
-```
+The context budget is 8 KiB with up to 70 numbered lines per side. It favors changed code, nearby declarations, same-file calls and static rule evidence. It can include public field contracts. The context builder omits file paths, comments and literal contents, and withholds some sensitive or unsupported files. **Identifiers and code structure can still reveal private information.** DeepReview keeps requests, suggestions and validation results in memory for the review, separate from saved activity. A process listening on the local port can read and retain requests. Verify the service and inspect the preview before sharing.
 
----
+### Coverage and limits
 
-## Environment Variables
+Built-in rules cover explicit field contracts, possible hardcoded credentials, sensitive console arguments, dynamic HTML assignments, async forEach callbacks, direct conditional assignments and equality checks against NaN. They use syntax patterns with a bundled TypeScript parser. Expect both missed issues and false positives. Semantic type checking, dependency analysis and comprehensive secret scanning are outside this preview.
 
-### Frontend — `frontend/.env.local`
+Working and staged modes require the actual Git root with a local .git directory. Linked worktrees, remote sessions, multi-root folders and virtual workspaces are outside this pilot. Binary files, linked files, generated directories, unresolved conflicts and deleted files are not analyzed. Discovery is bounded to 25,000 paths per Git listing and 2,000 candidate source files or about 64 MiB of reads. Analysis is limited to 100 files, 256 KiB per file, 4 MiB per side and 200 findings. Check the coverage panel for exclusions. Working reviews do not enumerate unrelated non-source edits.
 
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+## Activity, privacy and controls
 
-### Backend — `backend/.env`
+- Recording starts only from **Start tracked session** after confirmation. The extension launches a new interactive Claude Code terminal with a temporary settings file. It never attaches to an existing terminal or changes global Claude settings. Use a current CLI supporting command hooks with `args`. Windows requires native node.exe and claude.exe on PATH.
+- The observer receives hook data locally. It keeps coarse tool and file categories, opaque aliases, event times and reported statuses. It discards raw prompts, document content, outputs, shell arguments and original path strings. A same-user process can tamper with the local environment. Hook evidence is a report, not independent proof of authorship or process execution.
+- **Stop tracking** closes the observer and removes its temporary files. The Claude terminal stays open. Claude has its own network access, permissions and data policies. This extension neither grants nor refuses tool requests.
+- Activity is held in memory until you explicitly save. The library holds up to 50 encrypted records per workspace, with up to 1,000 events per record. AES-256-GCM keys are held by VS Code SecretStorage. Entries expire after 30 days, enforced when the library is opened or saved. Delete removes the local record. Backups and exports are independent.
+- Import accepts the minimized v1 JSONL schema only. Raw provider transcripts are rejected. Imported evidence is unverified. Export writes unencrypted JSONL to a new file you select. Review it before sharing.
+- Local code snapshots are short-lived in memory. Open virtual documents and drafted prompts may be visible to other extensions and normal editor history. Avoid inspecting sensitive files in untrusted environments.
 
-```env
-DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/ai_reviewer
-OPENAI_API_KEY=sk-...
-SECRET_KEY=your-secret-key-here
-ENVIRONMENT=development
-CORS_ORIGINS=http://localhost:3000
-```
+## Verify a development checkout
 
----
+After the quick start, run the following checks from the repository root. Rebuild the package after source changes so the bundle and desktop tests run the latest code.
 
-## Running Locally
+~~~sh
+npm run format:check
+npm test
+npm run package
+npm run test:bundle
+npm run test:host
+~~~
 
-### Frontend
+The bundle test uses a local HTTP fixture for the model protocol and runs the packaged validation worker. It does not measure real model accuracy. The host smoke test starts VS Code in a temporary profile with a synthetic Git repository and leaves your normal profile unchanged. If the test cannot find the editor, set `VSCODE_EXECUTABLE` to the full path of the desktop executable.
 
-```bash
-cd frontend
-npm install
-cp .env.local.example .env.local
-npm run dev
-# → http://localhost:3000
-```
+### Optional live model check
 
-### Backend
+After building, run `npm run test:ollama -- --list` to check the local service without requesting inference. To test one installed model, replace `name:tag` in `npm run test:ollama -- name:tag` with its exact inventory entry. This command sends the built-in fictional profile to that model. It fails if the reply is malformed or lacks a citation to the extra field on the expected line. A pass demonstrates one example and cannot establish general review accuracy.
 
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000
-# → http://localhost:8000
-```
+### Command line
 
----
+From the project you want to review, invoke the built CLI by its absolute path.
 
-## Running with Docker
+~~~sh
+node /path/to/dist/cli.cjs
+node /path/to/dist/cli.cjs --staged --json
+node /path/to/dist/cli.cjs --file src/profile.ts
+~~~
 
-```bash
-# From project root
-cp backend/.env.example backend/.env
-# Fill in your OPENAI_API_KEY in backend/.env
+CLI checks use built-in rules only. Exit 0 indicates a complete supported review with no new high-impact findings, 1 indicates at least one new high-impact finding, 2 means usage or capture error, and 3 means coverage is incomplete. Exit 1 takes precedence over 3.
 
-docker-compose up --build
-# Frontend → http://localhost:3000
-# Backend  → http://localhost:8000
-# Docs     → http://localhost:8000/docs
-```
+## Project guide
 
----
+| Location | Purpose |
+| --- | --- |
+| [VS Code extension](apps/vscode) and [sidebar](media) | Editor commands, diagnostics, review controls and activity history |
+| [Command line](apps/cli) | Built-in review rules for local scripts |
+| [Shared packages](packages) | Git snapshots, rules, AI context, local provider, validation and activity storage |
+| [Tests](tests) and [scripts](scripts) | Automated checks, packaging and desktop verification |
+| [Changelog](CHANGELOG.md) and [design packet](docs/blueprint/README.md) | Implemented changes and the proposed roadmap |
 
-## API Reference
-
-Interactive docs available at `http://localhost:8000/docs` (Swagger UI).
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Health check |
-| POST | `/api/v1/analyze` | Analyze a URL |
-| GET | `/api/v1/analyze/{id}` | Get analysis by ID |
-| GET | `/api/v1/analyze` | List all analyses |
-| POST | `/api/v1/reviews/analyze` | Analyze review text |
-| GET | `/api/v1/reviews` | List all reviews |
-
----
-
-## Deployment
-
-### Frontend (Vercel)
-
-```bash
-cd frontend
-vercel --prod
-# Set NEXT_PUBLIC_API_URL to your Railway backend URL
-```
-
-### Backend (Railway)
-
-1. Connect your GitHub repo to Railway
-2. Set root directory to `backend/`
-3. Add environment variables in Railway dashboard
-4. Railway auto-detects Dockerfile
-
----
-
-## Roadmap
-
-- [x] Project scaffold
-- [ ] URL analyzer (scrape + AI)
-- [ ] Review sentiment analysis
-- [ ] Dashboard analytics
-- [ ] User authentication (JWT)
-- [ ] Chrome extension
-- [ ] Local LLM support (Ollama)
-- [ ] Bulk URL analysis
-- [ ] Export reports (PDF)
+The [original concept](docs/original-concept.md) describes an earlier website analysis idea. Its setup instructions and the legacy `fredo.py` file are unrelated to this extension. The web platform, GitHub App, automated patch application and hosted reasoning remain future work. Bundled TypeScript and QuickJS license notices are included in the package.
