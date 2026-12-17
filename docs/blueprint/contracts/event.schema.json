@@ -1,0 +1,646 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeepReview normalized activity v1 — pilot subset",
+  "description": "Local pseudonymous IDs only. No raw strings. Apply privacy controls BEFORE schema validation. Interpret an absent source timestamp or status as unknown.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+    },
+    "session": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+    },
+    "launch": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+    },
+    "source": {
+      "enum": [
+        "claude.hook",
+        "claude.otel",
+        "local.snapshot",
+        "local.validator",
+        "collector"
+      ]
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seq": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "call": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "kind": {
+      "enum": [
+        "tool",
+        "permission",
+        "change",
+        "check",
+        "gap"
+      ]
+    },
+    "action": {
+      "enum": [
+        "read",
+        "write",
+        "edit",
+        "shell",
+        "instructions",
+        "mcp",
+        "other",
+        "snapshot",
+        "validate",
+        "capture"
+      ]
+    },
+    "phase": {
+      "enum": [
+        "proposed",
+        "started",
+        "completed",
+        "failed",
+        "interrupted",
+        "requested",
+        "accepted",
+        "rejected",
+        "dismissed",
+        "unknown",
+        "observed",
+        "passed",
+        "skipped"
+      ]
+    },
+    "target": {
+      "enum": [
+        "source",
+        "docs",
+        "instructions",
+        "tests",
+        "dependency",
+        "configuration",
+        "sensitive",
+        "other",
+        "unknown"
+      ]
+    },
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "command_family": {
+      "enum": [
+        "test",
+        "build",
+        "git",
+        "package",
+        "other",
+        null
+      ]
+    },
+    "decision_source": {
+      "enum": [
+        "user_temporary",
+        "user_permanent",
+        "user_reject",
+        "user_abort",
+        "config",
+        "hook",
+        "auto",
+        null
+      ]
+    },
+    "quality": {
+      "enum": [
+        "reported",
+        "observed"
+      ]
+    },
+    "exit_code": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "duration_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "workspace",
+    "session",
+    "launch",
+    "actor",
+    "source",
+    "received_at",
+    "source_at",
+    "seq",
+    "call",
+    "kind",
+    "action",
+    "phase",
+    "target",
+    "alias",
+    "command_family",
+    "decision_source",
+    "quality",
+    "exit_code",
+    "duration_ms"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "tool",
+              "permission"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "claude.hook",
+              "claude.otel"
+            ]
+          },
+          "quality": {
+            "enum": [
+              "reported"
+            ]
+          },
+          "action": {
+            "enum": [
+              "read",
+              "write",
+              "edit",
+              "shell",
+              "instructions",
+              "mcp",
+              "other"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "tool"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "proposed",
+              "started",
+              "completed",
+              "failed",
+              "unknown",
+              "interrupted"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "permission"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "requested",
+              "accepted",
+              "rejected",
+              "dismissed",
+              "unknown"
+            ]
+          },
+          "exit_code": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "requested"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "claude.hook"
+            ]
+          },
+          "call": {
+            "type": "null"
+          },
+          "decision_source": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "accepted"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "claude.otel"
+            ]
+          },
+          "call": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+          },
+          "decision_source": {
+            "enum": [
+              "config",
+              "hook",
+              "user_permanent",
+              "user_temporary"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "rejected"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "call": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+          },
+          "decision_source": {
+            "enum": [
+              "config",
+              "hook",
+              "user_reject",
+              "auto"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "rejected"
+            ]
+          },
+          "source": {
+            "enum": [
+              "claude.hook"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision_source": {
+            "enum": [
+              "auto"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": [
+              "dismissed"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "claude.otel"
+            ]
+          },
+          "call": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,31}$"
+          },
+          "decision_source": {
+            "enum": [
+              "user_abort"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "not": {
+              "enum": [
+                "accepted",
+                "rejected",
+                "dismissed"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision_source": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "not": {
+              "enum": [
+                "shell"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "command_family": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "not": {
+              "enum": [
+                "completed",
+                "passed",
+                "failed",
+                "interrupted"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "change"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "local.snapshot"
+            ]
+          },
+          "quality": {
+            "enum": [
+              "observed"
+            ]
+          },
+          "action": {
+            "enum": [
+              "snapshot"
+            ]
+          },
+          "phase": {
+            "enum": [
+              "observed"
+            ]
+          },
+          "call": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "check"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "local.validator"
+            ]
+          },
+          "quality": {
+            "enum": [
+              "observed"
+            ]
+          },
+          "action": {
+            "enum": [
+              "validate"
+            ]
+          },
+          "phase": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "unknown"
+            ]
+          },
+          "call": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "gap"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "collector"
+            ]
+          },
+          "quality": {
+            "enum": [
+              "observed"
+            ]
+          },
+          "action": {
+            "enum": [
+              "capture"
+            ]
+          },
+          "phase": {
+            "enum": [
+              "interrupted",
+              "unknown"
+            ]
+          },
+          "call": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "enum": [
+              "sensitive"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "alias": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}
