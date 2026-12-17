@@ -1,0 +1,154 @@
+{
+  "name": "deepreview-ai",
+  "displayName": "DeepReview AI",
+  "description": "Local JS/TS review with opt-in Ollama suggestions, isolated field-contract checks and agent activity history.",
+  "publisher": "ishank2301",
+  "version": "0.2.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ishank2301/DeepReview-AI.git"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "main": "./dist/extension.cjs",
+  "contributes": {
+    "commands": [
+      {
+        "command": "deepreview.review",
+        "title": "Review Working Changes",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.staged",
+        "title": "Review Staged Changes",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.file",
+        "title": "Review Active File",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.ai",
+        "title": "Preview Local AI Review",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.validate",
+        "title": "Validate Proposed Fix in Isolation",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.contract",
+        "title": "Set Public Fields for Current File",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.removeContract",
+        "title": "Remove Public Fields Contract",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.start",
+        "title": "Start Tracked Claude Session",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.stop",
+        "title": "Stop Tracking",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.history",
+        "title": "Open Activity Library",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.import",
+        "title": "Import Minimized Activity Log",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.sample",
+        "title": "Explore Sample Review",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.clear",
+        "title": "Clear Review",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.show",
+        "title": "Open Review Workspace",
+        "category": "DeepReview"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "deepreview",
+          "title": "DeepReview AI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "deepreview": [
+        {
+          "id": "deepreview.workspace",
+          "name": "Review workspace",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "deepreview.file",
+          "when": "resourceScheme == file && resourceExtname =~ /\\.[cm]?[jt]sx?$/",
+          "group": "2_review"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p tsconfig.json",
+    "build": "npm run compile && node scripts/build.mjs",
+    "test": "npm run compile && node --test out/tests/*.test.js",
+    "package": "npm run build && vsce package --no-dependencies --pre-release --skip-license --out dist/deepreview-ai.vsix",
+    "format": "prettier --write apps packages scripts tests media/panel.js media/panel.css",
+    "format:check": "prettier --check apps packages scripts tests media/panel.js media/panel.css",
+    "test:host": "node scripts/test-host.mjs",
+    "test:bundle": "node scripts/test-bundle.mjs",
+    "test:ollama": "node scripts/test-ollama.mjs"
+  },
+  "devDependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "prettier": "3.6.2",
+    "quickjs-emscripten-core": "0.32.0",
+    "typescript": "5.9.3"
+  }
+}
