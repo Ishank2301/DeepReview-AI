@@ -167,7 +167,7 @@ export class ReviewSession {
         throw new Error('The proposed change could not be verified.');
       }
       this.receipts.set(id, receipt);
-      return receipt;
+      return structuredClone(receipt);
     });
   }
 }
