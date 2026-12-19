@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 · Pilot preparation
+
+- Added encrypted activity backups, same-workspace restore with retry, and a read-only local diagnostics preview.
+- Added a synthetic TypeScript evaluation suite, real hook-process replay with fictional inputs and a warm review benchmark.
+- Added a local pilot command, VSIX contents verification, a CycloneDX inventory, checksums and retained rollback builds. The preview remains unsigned.
+
 ## 0.4.0 · Developer preview
 
 - Added optional cross-file Ollama review for direct relative imports, with separate preview, redacted export excerpts and checks for changes to related files.
