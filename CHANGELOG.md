@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 · Developer preview
+
+- Added optional cross-file Ollama review for direct relative imports, with separate preview, redacted export excerpts and checks for changes to related files.
+- Added local checks for dynamic JavaScript evaluation, dynamic shell commands and disabled TLS verification.
+- Added root npm manifest and lockfile checks in VS Code and the CLI. Optional offline OSV matching reports coverage, record dates and a catalog fingerprint.
+- Extended tests for staged versus working imports, redaction, shadowed built-ins, dependency report privacy and advisory boundaries.
+
 ## 0.3.0 · Developer preview
 
 - Added **Review and apply** for one isolated, validated public-field removal in a saved editor with Auto Save off.
