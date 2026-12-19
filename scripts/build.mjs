@@ -22,6 +22,7 @@ await build({
 await copyFile('docs/blueprint/contracts/session-S17.jsonl', 'media/session.jsonl');
 await copyFile('node_modules/@jitl/quickjs-singlefile-cjs-release-sync/LICENSE', 'dist/QuickJS-LICENSE.txt');
 await copyFile('node_modules/quickjs-emscripten-core/LICENSE', 'dist/QuickJS-core-LICENSE.txt');
+await copyFile('node_modules/semver/LICENSE', 'dist/semver-LICENSE.txt');
 for (const file of ['LICENSE.txt', 'ThirdPartyNoticeText.txt']) {
   await copyFile('node_modules/typescript/' + file, 'dist/TypeScript-' + file);
 }
