@@ -68,4 +68,5 @@ test-results/
 *.tmp
 .cache/
 *.vsix
+*.drb
 media/session.jsonl
