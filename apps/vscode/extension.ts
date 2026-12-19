@@ -6,14 +6,23 @@ import { listModels, prepareRequest, submit } from '../../packages/provider';
 import { parseResponse, responseSchema } from '../../packages/context/response';
 import { randomUUID } from 'node:crypto';
 import type { Mode, Snapshot, Report, Policy, Finding } from '../../packages/contracts';
-import { capture } from '../../packages/snapshot';
+import { capture, readAdvisories } from '../../packages/snapshot';
+import { extendImports } from '../../packages/snapshot/imports';
 import { sample, samplePolicy } from '../../packages/review/sample';
 import { parseActivityJsonl } from '../../packages/activity';
 import { Activity } from './activity';
 import { Panel } from './panel';
 import { EditorRepairs } from './repairs';
 
-type Result = { snapshot: Snapshot; report: Report; policy: Policy; demo: boolean; file?: string };
+type Result = {
+  snapshot: Snapshot;
+  report: Report;
+  policy: Policy;
+  demo: boolean;
+  file?: string;
+  imports?: Set<string>;
+};
+const npmFile = (path: string) => /^(?:package(?:-lock)?|npm-shrinkwrap)\.json$/i.test(path);
 let activity: Activity | undefined;
 const pathKey = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
 function workspace() {
@@ -126,17 +135,23 @@ export function activate(ctx: v.ExtensionContext) {
     render();
   }
   function dirty(uri: v.Uri) {
-    if (uri.scheme !== 'file' || !/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(uri.path)) return;
+    if (uri.scheme !== 'file') return;
     const root = v.workspace.workspaceFolders?.[0]?.uri;
     const path = root && rel(root, uri);
     if (!path || path.split('/').some((p) => ['.git', 'node_modules', 'dist', 'out'].includes(p))) return;
+    if (!npmFile(path) && !/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(path)) return;
     if (busy) {
       run?.abort();
       busy = false;
       problem = 'Files changed during review. Run the review again.';
       render();
     }
-    if (!last || last.snapshot.mode === 'staged' || (last.file && pathKey(last.file) !== pathKey(path)))
+    if (
+      !last ||
+      last.snapshot.mode === 'staged' ||
+      npmFile(path) !== (last.snapshot.mode === 'dependencies') ||
+      (last.file && pathKey(last.file) !== pathKey(path) && !last.imports?.has(pathKey(path)))
+    )
       return;
     invalidate();
   }
@@ -148,6 +163,17 @@ export function activate(ctx: v.ExtensionContext) {
       for (const d of v.workspace.textDocuments) {
         if (!d.isDirty) continue;
         const path = rel(root, d.uri);
+        if (mode === 'dependencies') {
+          if (path && npmFile(path)) {
+            if (path.toLowerCase() === 'npm-shrinkwrap.json')
+              throw new Error('Save or close shrinkwrap before reviewing dependencies.');
+            const text = d.getText();
+            if (Buffer.byteLength(text) > 4 * 1024 * 1024)
+              throw new Error('Dependency file exceeds the review budget.');
+            overlays.set(path.toLowerCase(), text);
+          }
+          continue;
+        }
         if (!path || !/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(path) || (file && pathKey(path) !== pathKey(file)))
           continue;
         const text = d.getText();
@@ -177,7 +203,7 @@ export function activate(ctx: v.ExtensionContext) {
     }
     for (const [file, items] of byFile) diagnostics.set(v.Uri.joinPath(root, file), items);
   }
-  async function scan(mode: Mode, demo = false) {
+  async function scan(mode: Mode, demo = false, catalogFile?: string) {
     const file = !demo && mode === 'file' ? activeFile() : undefined;
     if (!demo) workspace();
     clear();
@@ -189,7 +215,13 @@ export function activate(ctx: v.ExtensionContext) {
       await show();
       const s = demo ? sample : await snapshot(mode, file, signal);
       const p = demo ? samplePolicy : policy();
-      const result = await executeJob(workerFile, s, p, signal, { kind: 'review' });
+      const result =
+        mode === 'dependencies'
+          ? await executeJob(workerFile, s, { contracts: [] }, signal, {
+              kind: 'dependencies',
+              catalog: catalogFile ? await readAdvisories(catalogFile) : undefined,
+            })
+          : await executeJob(workerFile, s, p, signal, { kind: 'review' });
       signal.throwIfAborted();
       if (demo) {
         const data = await v.workspace.fs.readFile(
@@ -387,8 +419,17 @@ export function activate(ctx: v.ExtensionContext) {
         return repairs.compare(a === 'compareOriginal');
       case 'forgetRepair':
         return repairs.forget();
+      case 'related':
       case 'ai': {
-        if (!session || !last || stale || last.snapshot.files.length === 0)
+        const includeRelated = a === 'related';
+        if (
+          !session ||
+          !last ||
+          stale ||
+          last.snapshot.mode === 'dependencies' ||
+          last.snapshot.files.length === 0 ||
+          (last.demo && includeRelated)
+        )
           throw new Error('Run a review with supported files first.');
         const current = session;
         const result = last;
@@ -400,15 +441,47 @@ export function activate(ctx: v.ExtensionContext) {
             files.length === 1
               ? files[0]
               : await v.window.showQuickPick(files, {
-                  title: 'Review one file with a local model',
-                  placeHolder: 'Only the selected file is eligible for sharing',
+                  title: 'Choose the primary review file',
+                  placeHolder: includeRelated
+                    ? 'Preview this file and up to two directly imported modules'
+                    : 'Only the selected file is eligible for sharing',
                 });
           if (!file) return;
-          const context = await executeJob(workerFile, result.snapshot, result.policy, signal, {
+          let input = result.snapshot,
+            report = result.report;
+          let recheck: ((s: AbortSignal) => Promise<boolean>) | undefined;
+          result.imports = undefined;
+          if (includeRelated) {
+            const candidates = await executeJob(workerFile, input, result.policy, signal, {
+              kind: 'imports',
+              file,
+            });
+            if (!candidates.length)
+              throw new Error('No supported direct imports found. Use the single file preview.');
+            result.imports = new Set(candidates.map(pathKey));
+            const extend = (s: AbortSignal) => {
+              const root = workspace();
+              const dirtyPaths = new Set(
+                v.workspace.textDocuments
+                  .filter((d) => d.isDirty)
+                  .map((d) => rel(root, d.uri)?.toLowerCase() ?? ''),
+              );
+              return extendImports(root.fsPath, result.snapshot, candidates, dirtyPaths, s);
+            };
+            input = await extend(signal);
+            recheck = async (s) => (await extend(s)).digest === input.digest;
+            report = await executeJob(workerFile, input, result.policy, signal, { kind: 'review' });
+          }
+          const context = await executeJob(workerFile, input, result.policy, signal, {
             kind: 'context',
             file,
-            report: result.report,
+            report,
+            includeRelated,
           });
+          if (includeRelated && !context.relatedFiles?.length)
+            throw new Error(
+              'No safe matching exports found. Check tracked imports or use the single file preview.',
+            );
           const models = await listModels(signal);
           if (!models.length)
             throw new Error(
@@ -423,7 +496,7 @@ export function activate(ctx: v.ExtensionContext) {
                 });
           if (!model) return;
           const request = prepareRequest(model, context.prompt, responseSchema);
-          return { file, model, context, request };
+          return { file, model, context, request, recheck };
         });
       }
       case 'sendAI': {
@@ -438,7 +511,10 @@ export function activate(ctx: v.ExtensionContext) {
                 detail:
                   'Model ' +
                   plan.model +
-                  ' on 127.0.0.1:11434. The preview contains selected code identifiers, redacted syntax and review metadata. The local service can retain requests. Proceed only if you trust it. No external provider is configured.',
+                  ' on 127.0.0.1:11434. Sharing redacted code and review metadata from ' +
+                  (1 + (plan.relatedFiles?.length ?? 0)) +
+                  ' file(s). The local service can retain requests. Proceed only if you trust it.\n\n' +
+                  [plan.file, ...(plan.relatedFiles ?? [])].join('\n'),
               },
               'Send once',
             );
@@ -510,6 +586,21 @@ export function activate(ctx: v.ExtensionContext) {
       }
       case 'review':
         return scan('changes');
+      case 'dependencies':
+        return scan('dependencies');
+      case 'osv': {
+        workspace();
+        const chosen = await v.window.showOpenDialog({
+          title: 'Select a trusted local OSV JSON file (up to 16 MiB)',
+          canSelectFiles: true,
+          canSelectFolders: false,
+          canSelectMany: false,
+          filters: { 'OSV records': ['json'] },
+        });
+        if (!chosen?.length) return;
+        if (chosen[0].scheme !== 'file' || chosen[0].authority) throw new Error('Choose a local JSON file.');
+        return scan('dependencies', false, chosen[0].fsPath);
+      }
       case 'staged':
         return scan('staged');
       case 'file':
@@ -588,7 +679,7 @@ export function activate(ctx: v.ExtensionContext) {
     workspace();
     await tracker.action(a, id);
   }
-  const watcher = v.workspace.createFileSystemWatcher('**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}');
+  const watcher = v.workspace.createFileSystemWatcher('**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json}');
   disposables.push(
     status,
     diagnostics,
@@ -627,6 +718,9 @@ export function activate(ctx: v.ExtensionContext) {
   );
   for (const name of [
     'review',
+    'dependencies',
+    'osv',
+    'related',
     'ai',
     'validate',
     'apply',
