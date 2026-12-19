@@ -41,7 +41,7 @@ function token(n: ts.Node): string {
   return ts.tokenToString(n.kind) ?? '';
 }
 
-export function redact(file: string, text: string): Redacted {
+export function redact(file: string, text: string, inspect?: (sf: ts.SourceFile) => void): Redacted {
   if (
     !/\.(?:[cm]?[tj]s|[tj]sx)$/i.test(file) ||
     text.includes('\0') ||
@@ -108,5 +108,7 @@ export function redact(file: string, text: string): Redacted {
     } else if (!current.endsWith(' …')) code.set(line, joined);
     previous = n.end;
   }
+  // Allow local structural indexing without retaining an AST or reparsing unredacted input.
+  inspect?.(sf);
   return { code, functions, calls, truncated };
 }
