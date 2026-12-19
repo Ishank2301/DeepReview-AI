@@ -1,7 +1,8 @@
 import { build } from 'esbuild';
-import { mkdir, copyFile } from 'node:fs/promises';
+import { mkdir, copyFile, writeFile } from 'node:fs/promises';
 await Promise.all(['dist', 'media'].map((p) => mkdir(p, { recursive: true })));
-await build({
+const result = await build({
+  metafile: true,
   entryPoints: {
     extension: 'apps/vscode/extension.ts',
     hook: 'packages/activity/hook.ts',
@@ -19,6 +20,7 @@ await build({
   legalComments: 'inline',
   logLevel: 'info',
 });
+await writeFile('dist/metafile.json', JSON.stringify(result.metafile));
 await copyFile('docs/blueprint/contracts/session-S17.jsonl', 'media/session.jsonl');
 await copyFile('node_modules/@jitl/quickjs-singlefile-cjs-release-sync/LICENSE', 'dist/QuickJS-LICENSE.txt');
 await copyFile('node_modules/quickjs-emscripten-core/LICENSE', 'dist/QuickJS-core-LICENSE.txt');
