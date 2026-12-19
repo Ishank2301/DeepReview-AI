@@ -2,7 +2,7 @@ import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { CaptureOptions, Exclusion, Snapshot, Source } from '../contracts';
 import { Git, type Entry } from './git';
 
@@ -39,7 +39,7 @@ function text(bytes: Buffer): string {
 
 /** Bound actual reads, including files growing between stat and read. Verify the
  * file identity before reading. Never follow an existing symlink or junction. */
-async function readSource(root: string, path: string, overlay?: string): Promise<string> {
+async function readSource(root: string, path: string, overlay?: string, limit = FILE_BYTES): Promise<string> {
   let leaf = root;
   const parts = path.split('/');
   for (const component of parts.slice(0, -1)) {
@@ -53,12 +53,12 @@ async function readSource(root: string, path: string, overlay?: string): Promise
     throw new Skip('Linked or non-regular file');
   }
   if (overlay !== undefined) {
-    if (Buffer.byteLength(overlay) > FILE_BYTES) throw new Skip('Editor buffer exceeds 256 KiB');
+    if (Buffer.byteLength(overlay) > limit) throw new Skip('Editor buffer exceeds the file budget');
     if (overlay.includes('\0') || Buffer.from(overlay).toString() !== overlay)
       throw new Skip('Invalid editor text');
     return overlay;
   }
-  if (stat.size > FILE_BYTES) throw new Skip('File exceeds 256 KiB');
+  if (stat.size > limit) throw new Skip('File exceeds ' + limit / 1024 + ' KiB');
   const handle = await open(
     leaf,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
@@ -90,6 +90,14 @@ async function readSource(root: string, path: string, overlay?: string): Promise
   }
 }
 
+export async function readTrackedImport(root: string, path: string, staged?: { bytes?: Buffer }) {
+  if (rejectPath(path) || path.split('/').some((part) => part.startsWith('.')))
+    throw new Skip('Invalid import path');
+  if (!staged) return readSource(root, path);
+  if (!staged.bytes || staged.bytes.length > FILE_BYTES) throw new Skip('Staged import unavailable');
+  return text(staged.bytes);
+}
+
 function matchesBlob(after: string, id: string): boolean {
   const hash = (s: string) =>
     createHash(id.length === 40 ? 'sha1' : 'sha256')
@@ -97,6 +105,80 @@ function matchesBlob(after: string, id: string): boolean {
       .update(s)
       .digest('hex');
   return hash(after) === id || (after.includes('\r\n') && hash(after.replace(/\r\n/g, '\n')) === id);
+}
+
+// The catalog must be explicitly selected by the user. Never take a file
+// path from a manifest, repository configuration, model, or webview message.
+export async function readAdvisories(filename: string): Promise<string> {
+  try {
+    const path = resolve(filename);
+    if (
+      !/\.json$/i.test(path) ||
+      /^(?:\\\\|\/\/)/.test(filename) ||
+      /[<>:"|?*\x00-\x1f]/.test(basename(path)) ||
+      relative(path, await realpath(path))
+    )
+      throw new Error();
+    return await readSource(dirname(path), basename(path), undefined, 16 * 1024 * 1024);
+  } catch {
+    throw new Error('Select a readable local OSV JSON file up to 16 MiB without links.');
+  }
+}
+
+export const npmInputs = ['package.json', 'package-lock.json'] as const;
+async function manifests(root: string, options: CaptureOptions, files: Source[], excluded: Exclusion[]) {
+  const signal = options.signal;
+  let head: Map<string, Entry> | undefined;
+  let blobs = new Map<string, Buffer>();
+  try {
+    const git = await Git.open(root, options);
+    const tree = await git.head();
+    const ids = npmInputs.flatMap((path) => {
+      const e = tree.get(path);
+      return e && regular(e) ? [e.id] : [];
+    });
+    blobs = await git.blobs(ids, TOTAL_BYTES, TOTAL_BYTES + FILE_BYTES);
+    head = tree;
+  } catch {
+    signal?.throwIfAborted();
+  }
+  const shrinkwrap = 'npm-shrinkwrap.json';
+  try {
+    await lstat(join(root, shrinkwrap));
+    excluded.push({
+      path: shrinkwrap,
+      reason: 'Shrinkwrap takes precedence. Only package-lock.json is analyzed.',
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      excluded.push({ path: shrinkwrap, reason: 'Cannot verify shrinkwrap status' });
+  }
+  for (const path of npmInputs) {
+    signal?.throwIfAborted();
+    const limit = path === 'package.json' ? FILE_BYTES : TOTAL_BYTES;
+    let after: string;
+    try {
+      after = await readSource(root, path, options.overlays?.get(path), limit);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        excluded.push({
+          path,
+          reason: error instanceof Skip ? error.message : 'Cannot read dependency file safely',
+        });
+      continue;
+    }
+    const entry = head?.get(path);
+    const prior = entry && regular(entry) ? blobs.get(entry.id) : undefined;
+    let before: string | null = null;
+    try {
+      if (prior && prior.length <= limit) before = text(prior);
+    } catch {
+      /* Unavailable baseline */
+    }
+    const baseline = before !== null ? 'known' : head && !entry ? 'new' : 'unknown';
+    files.push({ path, before, after, baseline });
+  }
+  signal?.throwIfAborted();
 }
 
 interface Candidate {
@@ -111,7 +193,8 @@ interface Candidate {
 export async function capture(root: string, options: CaptureOptions): Promise<Snapshot> {
   const { mode, signal } = options;
   signal?.throwIfAborted();
-  if (mode !== 'file' && mode !== 'changes' && mode !== 'staged') throw new Error('Invalid review mode.');
+  if (mode !== 'file' && mode !== 'changes' && mode !== 'staged' && mode !== 'dependencies')
+    throw new Error('Invalid review mode.');
   if (mode === 'file' && !options.file) throw new Error('Choose a workspace file to review.');
   const files: Source[] = [];
   const excluded: Exclusion[] = [];
@@ -143,6 +226,10 @@ export async function capture(root: string, options: CaptureOptions): Promise<Sn
   root = resolve(root);
   if (!(await lstat(root)).isDirectory()) throw new Error('Choose a real workspace directory.');
   root = await realpath(root);
+  if (mode === 'dependencies') {
+    await manifests(root, options, files, excluded);
+    return finish();
+  }
   let git: Git | undefined;
   let head = new Map<string, Entry>();
   try {
