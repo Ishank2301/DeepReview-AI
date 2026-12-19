@@ -63,6 +63,9 @@ export async function run(): Promise<void> {
     'review',
     'related',
     'dependencies',
+    'backup',
+    'restore',
+    'diagnostics',
     'osv',
     'staged',
     'file',
@@ -159,5 +162,14 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('deepreview.clear');
   }
   await checkRepairs(folders[0].uri, join(extension.extensionPath, 'dist', 'worker.cjs'));
+  await vscode.commands.executeCommand('deepreview.diagnostics');
+  const preview = vscode.window.activeTextEditor?.document;
+  assert.equal(preview?.uri.scheme, 'deepreview-snapshot');
+  const text = preview!.getText();
+  const health = JSON.parse(text);
+  assert.equal(health.version, extension.packageJSON.version);
+  assert.ok(health.reviewsSinceActivation.completed >= 3);
+  assert.doesNotMatch(text, /fixture|password|NEVER_EXECUTE|\.ts|\.drb|[a-f0-9]{32}/i);
+  assert.equal(preview!.isDirty, false);
   await writeFile(join(dirname(fixture), 'passed'), 'ok', { flag: 'wx' });
 }
