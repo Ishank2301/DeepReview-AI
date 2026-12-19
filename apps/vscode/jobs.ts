@@ -4,18 +4,22 @@ import type { ReviewContext } from '../../packages/context/response';
 import type { Receipt } from '../../packages/validation';
 
 export type Job =
+  | { kind: 'dependencies'; catalog?: string }
+  | { kind: 'imports'; file: string }
   | { kind: 'review' }
   | { kind: 'preview'; id: string }
   | { kind: 'validate'; id: string }
-  | { kind: 'context'; file: string; report: Report };
+  | { kind: 'context'; file: string; report: Report; includeRelated?: boolean };
 
-type JobResult<J extends Job> = J['kind'] extends 'review'
-  ? Report
-  : J['kind'] extends 'context'
-    ? ReviewContext
-    : J['kind'] extends 'validate'
-      ? Receipt
-      : Validation;
+type JobResult<J extends Job> = J['kind'] extends 'imports'
+  ? string[]
+  : J['kind'] extends 'review' | 'dependencies'
+    ? Report
+    : J['kind'] extends 'context'
+      ? ReviewContext
+      : J['kind'] extends 'validate'
+        ? Receipt
+        : Validation;
 
 export function executeJob<J extends Job>(
   file: string,
