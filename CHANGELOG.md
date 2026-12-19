@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 · Developer preview
+
+- Added **Review and apply** for one isolated, validated public-field removal in a saved editor with Auto Save off.
+- Added single-use confirmation, snapshot and document checks, an editor rescan and saved-file verification.
+- Added guarded undo for the most recent repair and read-only comparisons after a later edit.
+- Added cancellation, expiry, replay, race and desktop editor tests using synthetic files.
+
 ## 0.2.0 · Developer preview
 
 - Added opt-in review of one file with an installed local Ollama model, numbered redacted excerpts and a single-use request preview.
