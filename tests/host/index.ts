@@ -61,6 +61,9 @@ export async function run(): Promise<void> {
   const commands = await vscode.commands.getCommands(true);
   for (const name of [
     'review',
+    'related',
+    'dependencies',
+    'osv',
     'staged',
     'file',
     'clear',
@@ -128,6 +131,33 @@ export async function run(): Promise<void> {
   assert.ok(receipt.cases >= 3);
   assert.ok(!Object.hasOwn(receipt, 'proposed'));
   await vscode.commands.executeCommand('deepreview.clear');
+  const manifest = vscode.Uri.joinPath(folders[0].uri, 'package.json');
+  const locked = vscode.Uri.joinPath(folders[0].uri, 'package-lock.json');
+  await writeFile(manifest.fsPath, '{"scripts":{"preinstall":"NEVER_EXECUTE_FIXTURE"}}', { flag: 'wx' });
+  await writeFile(locked.fsPath, '{"lockfileVersion":3,"packages":{"":{}}}', { flag: 'wx' });
+  const pkg = await vscode.workspace.openTextDocument(manifest);
+  const pkgEditor = await vscode.window.showTextDocument(pkg, { preview: false });
+  // Let workspace file creation notifications settle before starting a fresh scan.
+  await delay(600);
+  const npm = await review('dependencies');
+  assert.equal(npm.advisories?.status, 'not-loaded');
+  assert.deepEqual(
+    npm.findings.map((f) => f.rule),
+    ['dependency.install-script'],
+  );
+  assert.ok(!JSON.stringify(npm).includes('NEVER_EXECUTE_FIXTURE'));
+  await checkDiagnostics(manifest, [1]);
+  try {
+    assert.ok(await pkgEditor.edit((b) => b.replace(pkg.lineAt(0).range, '{}')));
+    await checkDiagnostics(manifest, []);
+    const updated = await review('dependencies');
+    assert.equal(updated.findings.length, 0);
+    assert.notEqual(npm.digest, updated.digest);
+  } finally {
+    await vscode.window.showTextDocument(pkg);
+    if (pkg.isDirty) await vscode.commands.executeCommand('workbench.action.files.revert');
+    await vscode.commands.executeCommand('deepreview.clear');
+  }
   await checkRepairs(folders[0].uri, join(extension.extensionPath, 'dist', 'worker.cjs'));
   await writeFile(join(dirname(fixture), 'passed'), 'ok', { flag: 'wx' });
 }
