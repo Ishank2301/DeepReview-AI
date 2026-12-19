@@ -1,5 +1,5 @@
 // UTF-16 offsets and one-based line/column numbers. Paths are workspace-relative, with / separators.
-export type Mode = 'changes' | 'staged' | 'file';
+export type Mode = 'changes' | 'staged' | 'file' | 'dependencies';
 export interface CaptureOptions {
   mode: Mode;
   file?: string; // required in file mode
@@ -47,6 +47,14 @@ export interface Finding {
   fixable: boolean;
 }
 export interface Report {
+  advisories?: {
+    status: 'not-loaded' | 'checked' | 'partial' | 'unavailable';
+    digest?: string;
+    modified?: string;
+    records: number;
+    packages: number;
+    matches: number;
+  };
   digest: string;
   findings: Finding[];
   excluded: Exclusion[]; // include snapshot.excluded
