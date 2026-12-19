@@ -1,4 +1,5 @@
 import * as v from 'vscode';
+import { performance } from 'node:perf_hooks';
 import { isAbsolute, relative, sep } from 'node:path';
 import { executeJob } from './jobs';
 import { ReviewSession } from '../../packages/session';
@@ -68,6 +69,7 @@ export function activate(ctx: v.ExtensionContext) {
   const workerFile = ctx.asAbsolutePath('dist/worker.cjs');
   const repairs = new EditorRepairs(workerFile, workspace, virtualUri, render);
   const tracker = new Activity(ctx, render);
+  const counters = { completed: 0, cancelled: 0, failed: 0, below1s: 0, below10s: 0, atLeast10s: 0 };
   activity = tracker;
   const policy = () => ctx.workspaceState.get<Policy>('approved-v1', { contracts: [] });
   function render() {
@@ -210,6 +212,7 @@ export function activate(ctx: v.ExtensionContext) {
     tab = 'review';
     busy = true;
     const current = (run = new AbortController());
+    const started = performance.now();
     const signal = current.signal;
     try {
       await show();
@@ -244,7 +247,15 @@ export function activate(ctx: v.ExtensionContext) {
         return true;
       });
       mark(last);
+      if (!demo) {
+        counters.completed++;
+        const elapsed = performance.now() - started;
+        counters[elapsed < 1000 ? 'below1s' : elapsed < 10000 ? 'below10s' : 'atLeast10s']++;
+      }
       return structuredClone(result);
+    } catch (error) {
+      if (!demo) counters[signal.aborted ? 'cancelled' : 'failed']++;
+      throw error;
     } finally {
       if (current === run) {
         busy = false;
@@ -628,6 +639,34 @@ export function activate(ctx: v.ExtensionContext) {
         tab = 'activity';
         await show();
         return tracker.importLog();
+      case 'diagnostics': {
+        workspace();
+        // Explicit allowlist. Never attach report contents, exception text or event identifiers.
+        const snapshot = {
+          version: ctx.extension.packageJSON.version,
+          reviewsSinceActivation: { ...counters },
+          latest: last
+            ? {
+                mode: last.demo ? 'sample' : last.snapshot.mode,
+                stale,
+                findings: last.report.findings.length,
+                exclusions: last.report.excluded.length,
+                advisoryCoverage: last.report.advisories?.status,
+              }
+            : null,
+          activity: tracker.health(),
+        };
+        const uri = virtualUri('local-diagnostics.json', JSON.stringify(snapshot, null, 2));
+        const doc = await v.workspace.openTextDocument(uri);
+        await v.window.showTextDocument(doc, { preview: true });
+        return;
+      }
+      case 'backup':
+      case 'restore':
+        workspace();
+        tab = 'library';
+        await show();
+        return tracker.transfer(a);
       case 'history':
         workspace();
         tab = 'library';
@@ -732,6 +771,9 @@ export function activate(ctx: v.ExtensionContext) {
     'show',
     'sample',
     'history',
+    'backup',
+    'restore',
+    'diagnostics',
     'start',
     'stop',
     'import',
