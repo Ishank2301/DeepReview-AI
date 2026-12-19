@@ -245,6 +245,7 @@ summary {
   border-left-color: var(--vscode-testing-iconPassed, #4daa78);
 }
 .validation.failed,
+.validation.changed,
 .validation.unverified {
   border-left-color: var(--vscode-editorWarning-foreground);
 }
