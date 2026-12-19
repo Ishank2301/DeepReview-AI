@@ -195,12 +195,72 @@
         );
     }
     if (!state.stale) box.append(actions);
-    if (receipt && !state.stale) box.append(receiptView(receipt));
+    if (receipt && !state.stale) {
+      const card = receiptView(receipt);
+      if (receipt.status === 'passed') {
+        if (state.mode === 'sample' || state.mode === 'staged') {
+          card.append(line('Read-only review. Use a saved working file to apply a fix.'));
+        } else if (state.report.excluded.length) {
+          card.append(line('Incomplete coverage. Review the active file before applying a fix.'));
+        } else if (!state.repair?.task && !state.extra?.task) {
+          card.append(
+            line('Save the file and turn Auto Save off. Inspect the diff before confirming.'),
+            btn('Review and apply', 'apply', 'primary wide', f.id),
+          );
+        }
+      }
+      box.append(card);
+    }
     box.open = expanded.has(f.id) || !!receipt;
     box.ontoggle = () => {
       if (box.isConnected) box.open ? expanded.add(f.id) : expanded.delete(f.id);
     };
     return box;
+  }
+  function repairStatus() {
+    const status = state.repair;
+    if (!status) return;
+    if (status.task) {
+      const live = el('p', '', status.task + '…');
+      live.setAttribute('role', 'status');
+      root.append(live);
+      return;
+    }
+    const r = status.last;
+    if (!r) return;
+    const changed = r.result === 'changed';
+    const title = changed
+      ? 'File changed · undo unavailable'
+      : r.saved
+        ? 'Saved text matches the fix'
+        : 'Applied in editor';
+    const card = group(
+      'validation ' + r.result,
+      el('strong', '', title),
+      el('span', 'path', r.path),
+      line(
+        changed
+          ? 'Compare both versions with the current text. Resolve any differences manually.'
+          : r.result === 'passed'
+            ? 'Recheck passed. The extra field is gone and other findings are unchanged.'
+            : 'Recheck incomplete. Inspect the edit or undo it.',
+      ),
+    );
+    card.setAttribute('role', 'status');
+    if (!changed)
+      card.append(
+        line(r.saved ? 'The saved file matches the candidate.' : 'DeepReview did not save the file.'),
+      );
+    card.append(el('small', 'eyebrow', 'Candidate · ' + r.digest.slice(0, 12)));
+    card.append(
+      group(
+        'row actions',
+        changed ? btn('Original vs current', 'compareOriginal') : btn('Undo fix', 'undo', 'primary'),
+        changed ? btn('Proposed vs current', 'compareProposed') : null,
+        btn(changed ? 'Dismiss' : 'Dismiss and forget undo', 'forgetRepair', 'link'),
+      ),
+    );
+    root.append(card);
   }
   function review() {
     const r = state.report;
@@ -209,9 +269,14 @@
       btn(state.busy ? 'Reviewing…' : 'Review working changes', 'review', 'primary wide'),
       group('two', btn('Staged', 'staged'), btn('Active file', 'file')),
     );
-    controls.querySelectorAll('button').forEach((b) => (b.disabled = state.busy));
+    controls.querySelectorAll('button').forEach((b) => (b.disabled = state.busy || !!state.repair?.task));
     if (state.busy) controls.append(btn('Cancel review', 'clear', 'link'));
     root.append(controls);
+    repairStatus();
+    if (state.stale && state.repair?.last) {
+      root.append(line('The earlier review is out of date. Run a new review for current findings.'));
+      return;
+    }
     if (!r && !state.busy) {
       root.append(
         group(
@@ -324,7 +389,7 @@
     root.append(
       rules,
       line(
-        'Static review runs locally. Model requests and field validation are optional. No automatic writes or project scripts.',
+        'Static review runs locally. Validated fixes require your approval. DeepReview never saves files or runs project scripts.',
       ),
     );
   }
