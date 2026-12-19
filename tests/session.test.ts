@@ -62,6 +62,38 @@ async function setup() {
     },
   };
 }
+test('a changed import cancels approval before sending or discards an in-flight response', async () => {
+  for (const edit of ['before', 'during']) {
+    const f = await setup();
+    let current = true;
+    await f.session.prepare(async () => ({
+      ...draft(),
+      context: { ...context, relatedFiles: ['lib.ts'] },
+      recheck: async () => current,
+    }));
+    const plan = f.session.view().plan!;
+    assert.deepEqual(plan.relatedFiles, ['lib.ts']);
+    await assert.rejects(
+      f.session.approve(
+        plan.token,
+        async () => {
+          current = edit !== 'before';
+          return true;
+        },
+        async () => {
+          current = false;
+          return f.send();
+        },
+        parseResponse,
+      ),
+      /changed/,
+    );
+    assert.equal(f.count, edit === 'before' ? 0 : 1);
+    assert.equal(f.session.view().advisory, undefined);
+    f.session.close();
+  }
+});
+
 test('one exact preview receives advisory suggestions only after separate consent', async () => {
   const f = await setup();
   assert.equal(f.count, 0);
