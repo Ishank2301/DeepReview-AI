@@ -101,6 +101,10 @@ nav button:hover {
   width: 100%;
   margin-bottom: 7px;
 }
+.two + button.wide {
+  margin-top: 7px;
+  margin-bottom: 0;
+}
 .between,
 .row {
   display: flex;
