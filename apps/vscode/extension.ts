@@ -11,6 +11,7 @@ import { sample, samplePolicy } from '../../packages/review/sample';
 import { parseActivityJsonl } from '../../packages/activity';
 import { Activity } from './activity';
 import { Panel } from './panel';
+import { EditorRepairs } from './repairs';
 
 type Result = { snapshot: Snapshot; report: Report; policy: Policy; demo: boolean; file?: string };
 let activity: Activity | undefined;
@@ -56,6 +57,7 @@ export function activate(ctx: v.ExtensionContext) {
   let run: AbortController | undefined;
   let session: ReviewSession | undefined;
   const workerFile = ctx.asAbsolutePath('dist/worker.cjs');
+  const repairs = new EditorRepairs(workerFile, workspace, virtualUri, render);
   const tracker = new Activity(ctx, render);
   activity = tracker;
   const policy = () => ctx.workspaceState.get<Policy>('approved-v1', { contracts: [] });
@@ -73,6 +75,7 @@ export function activate(ctx: v.ExtensionContext) {
       contracts: policy().contracts,
       activity: tracker.state(),
       extra: tab === 'review' ? session?.view() : undefined,
+      repair: repairs.view(),
     });
     status.text =
       '$(shield) DeepReview' +
@@ -116,6 +119,7 @@ export function activate(ctx: v.ExtensionContext) {
   function invalidate() {
     if (!last || last.demo || stale) return;
     stale = true;
+    run?.abort();
     session?.close();
     session = undefined;
     diagnostics.clear();
@@ -208,7 +212,7 @@ export function activate(ctx: v.ExtensionContext) {
         return true;
       });
       mark(last);
-      return result;
+      return structuredClone(result);
     } finally {
       if (current === run) {
         busy = false;
@@ -322,7 +326,67 @@ export function activate(ctx: v.ExtensionContext) {
   }
   async function act(a: string, id = ''): Promise<unknown> {
     problem = '';
+    if (repairs.busy && !['reviewTab', 'activityTab', 'history', 'show', 'clear'].includes(a))
+      throw new Error('Finish the current editor action first.');
     switch (a) {
+      case 'apply': {
+        const result = last,
+          current = session,
+          signal = run?.signal;
+        if (
+          !result ||
+          !current ||
+          !signal ||
+          stale ||
+          result.demo ||
+          result.snapshot.mode === 'staged' ||
+          current.view().task
+        )
+          throw new Error('Validate a fix in a working or active file review first.');
+        const eligible = current.view().receipts.filter((r) => r.status === 'passed');
+        if (!eligible.length) throw new Error('Validate a proposed fix in isolation before applying it.');
+        const receipt = id
+          ? eligible.find((r) => r.findingId === id)
+          : eligible.length === 1
+            ? eligible[0]
+            : (
+                await v.window.showQuickPick(
+                  eligible.map((r) => ({
+                    label: result.report.findings.find((f) => f.id === r.findingId)!.path,
+                    description: r.patchDigest.slice(0, 12),
+                    receipt: r,
+                  })),
+                  { title: 'Select a validated fix' },
+                )
+              )?.receipt;
+        if (!receipt) return;
+        tab = 'review';
+        await show();
+        return repairs.apply(result, receipt, signal, async () => {
+          const fresh = await snapshot(result.snapshot.mode, result.file, signal);
+          if (
+            last !== result ||
+            current !== session ||
+            stale ||
+            current.view().task ||
+            !current.view().receipts.includes(receipt) ||
+            fresh.digest !== result.snapshot.digest ||
+            JSON.stringify(policy()) !== JSON.stringify(result.policy)
+          ) {
+            if (last === result) invalidate();
+            throw new Error('The review changed. Review and validate the file again.');
+          }
+        });
+      }
+      case 'undo':
+        tab = 'review';
+        await show();
+        return repairs.undo();
+      case 'compareOriginal':
+      case 'compareProposed':
+        return repairs.compare(a === 'compareOriginal');
+      case 'forgetRepair':
+        return repairs.forget();
       case 'ai': {
         if (!session || !last || stale || last.snapshot.files.length === 0)
           throw new Error('Run a review with supported files first.');
@@ -455,6 +519,8 @@ export function activate(ctx: v.ExtensionContext) {
       case 'show':
         return show();
       case 'clear':
+        virtual.clear();
+        repairs.forget();
         return clear();
       case 'contract':
         return contract();
@@ -531,9 +597,14 @@ export function activate(ctx: v.ExtensionContext) {
     watcher.onDidDelete(dirty),
     watcher.onDidChange(dirty),
     v.workspace.onDidChangeTextDocument((e) => {
-      if (e.contentChanges.length) dirty(e.document.uri);
+      if (e.contentChanges.length) {
+        repairs.changed(e.document);
+        dirty(e.document.uri);
+      }
     }),
+    v.workspace.onDidSaveTextDocument((doc) => void repairs.saved(doc)),
     v.workspace.onDidChangeWorkspaceFolders(() => {
+      repairs.forget();
       clear();
       void tracker.stop();
     }),
@@ -541,11 +612,13 @@ export function activate(ctx: v.ExtensionContext) {
       provideTextDocumentContent: (uri) => virtual.get(uri.toString()) ?? 'Preview expired.',
     }),
     v.workspace.onDidCloseTextDocument((doc) => {
+      repairs.closed(doc);
       if (doc.uri.scheme === scheme) virtual.delete(doc.uri.toString());
     }),
     v.window.registerWebviewViewProvider('deepreview.workspace', panel),
     {
       dispose() {
+        repairs.forget(false);
         session?.close();
         run?.abort();
         virtual.clear();
@@ -556,6 +629,8 @@ export function activate(ctx: v.ExtensionContext) {
     'review',
     'ai',
     'validate',
+    'apply',
+    'undo',
     'file',
     'staged',
     'contract',
