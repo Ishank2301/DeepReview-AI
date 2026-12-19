@@ -1,6 +1,6 @@
 # DeepReview AI
 
-**0.3.0 · Local preview for VS Code desktop**
+**0.4.0 · Local preview for VS Code desktop**
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
 
@@ -33,6 +33,7 @@ No other VS Code extensions are required. The preview targets VS Code 1.100 or l
 | Review working changes | Tracked JS/TS disk changes and unsaved editor buffers compared to HEAD. Untracked files are excluded. |
 | Staged | Index compared to HEAD. Open a finding to inspect the staged copy in a virtual document. No worktree diagnostics are published for this mode. |
 | Active file | One existing JS/TS file in this workspace, including untracked files. If Git cannot provide a baseline, newness is unknown. |
+| Review npm dependencies | Root `package.json` and `package-lock.json`, including unsaved buffers. Compares against HEAD when available. |
 | Public field contracts | Enter the top-level function name and exact public keys for the current file. The contract is stored in VS Code workspace state. |
 
 Review results label new, existing and unknown findings. A source edit invalidates diagnostics. Opening a finding or preview rechecks the captured content. Use **Draft prompt** for an editable local note. Nothing is sent to a coding agent.
@@ -72,15 +73,31 @@ Only the latest repair is retained in memory. Dismissing the record, clearing th
 ### Optional contextual AI review
 
 1. Start a trusted local Ollama service with an installed GGUF chat model supporting structured output and local model selection. DeepReview contacts only `127.0.0.1:11434` for model review. It never downloads a model or falls back to a hosted service. See Ollama's [structured output guide](https://docs.ollama.com/capabilities/structured-outputs) and [cloud controls](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
-2. Run a review and choose **Preview request**. Select a file and model if prompted. Looking up installed models sends no source. Inspect the numbered excerpts and expand **Exact request body** to see everything that would be sent.
+2. Run a code review and choose **Preview request** for one file or **Preview with imports** for additional context. Select a primary file and model if prompted. Looking up installed models sends no source. Inspect the numbered excerpts and expand **Exact request body** to see everything that would be sent.
 3. Choose **Review with Ollama** and **Send once** to submit the preview. You can discard it or cancel the task. The preview expires after four minutes. Cancellation cannot retract a request already delivered. A changed snapshot requires a fresh review.
 4. Use **Inspect line** to check the quoted code. Up to three suggestions appear separately from rule findings. DeepReview checks their structure, line numbers and quoted excerpts. You still need to verify the interpretation. A rejected or empty response does not indicate that the change is safe.
 
 The context budget is 8 KiB with up to 70 numbered lines per side. It favors changed code, nearby declarations, same-file calls and static rule evidence. It can include public field contracts. The context builder omits file paths, comments and literal contents, and withholds some sensitive or unsupported files. **Identifiers and code structure can still reveal private information.** DeepReview keeps requests, suggestions and validation results in memory for the review, separate from saved activity. A process listening on the local port can read and retain requests. Verify the service and inspect the preview before sharing.
 
+### Cross-file reasoning
+
+**Preview with imports** looks for direct relative ES imports in the primary file. For example, when a caller passes a profile to a formatter, the model can inspect the caller alongside the imported formatter's exported declaration. The preview shows which local file supplied each excerpt. The model receives anonymous module labels, import bindings and redacted lines. Suggestions must quote a primary-file line.
+
+DeepReview considers up to four import groups and includes at most two modules, each limited to four bindings, 16 lines and 1,200 bytes within the overall 8 KiB budget. Extra files must be tracked in Git. Staged reviews read imported code from the index. Working and file reviews skip additional dirty files outside the original review. Changes invalidate pending or in-flight requests. Ambiguous imports, aliases configured in a build tool, dynamic imports, transitive imports and package resolution are outside this check. A missing excerpt can change the model's interpretation.
+
+### Review npm dependencies offline
+
+Choose **Review npm dependencies** in the sidebar. This works without Ollama or an internet connection. DeepReview checks plaintext transport, credentials in HTTP URLs, Git sources without a full commit pin, unrestricted requests, missing integrity values, install lifecycle metadata and disagreement between the root manifest and lockfile. A script notice describes a capability. DeepReview never installs packages, runs their scripts or sends manifests to a model.
+
+For known advisories, select **Choose OSV file…** and pick a trusted local JSON file. Supply one [OSV record](https://ossf.github.io/osv-schema/) or an array of records from a source you maintain. Use extracted npm JSON records from an [OSV data export](https://google.github.io/osv.dev/data/) when preparing a subset. The file picker accepts JSON, not ZIP archives. No database is bundled or automatically updated.
+
+DeepReview matches pinned npm names and versions against explicit version lists and supported SEMVER ranges. Matches are high review priority. This does not establish CVSS severity, exploitability or reachability. The report identifies the selected catalog by its SHA-256 digest and shows the newest included record modification date. That date cannot establish when the data was last synchronized. Verify coverage and freshness independently. A report with zero matches only describes the records supplied. Missing or invalid advisory data produces incomplete coverage.
+
+The scope is the workspace root, with a 256 KiB manifest and a 4 MiB npm v2 or v3 lockfile. Unsupported entries, shrinkwrap precedence and missing inputs are reported as coverage gaps. Integrity checks look for metadata only. Artifact bytes are never downloaded or verified. The local advisory file is limited to 16 MiB and 10,000 records. Parser depth, item and matching limits also apply.
+
 ### Coverage and limits
 
-Built-in rules cover explicit field contracts, possible hardcoded credentials, sensitive console arguments, dynamic HTML assignments, async forEach callbacks, direct conditional assignments and equality checks against NaN. They use syntax patterns with a bundled TypeScript parser. Expect both missed issues and false positives. Semantic type checking, dependency analysis and comprehensive secret scanning are outside this preview.
+Built-in rules cover explicit field contracts, possible hardcoded credentials, sensitive console arguments, dynamic HTML assignments, async forEach callbacks, direct conditional assignments and equality checks against NaN. Additional rules flag dynamic arguments to global eval and Function, dynamic commands passed through recognized Node child process APIs, and explicit disabling of TLS verification in supported Node clients or environment assignments. These checks use syntax and local bindings. They do not follow arbitrary data flow or prove whether a code path runs. Expect missed issues and false positives. Full project type checking and comprehensive secret scanning are outside this preview.
 
 Working and staged modes require the actual Git root with a local .git directory. Linked worktrees, remote sessions, multi-root folders and virtual workspaces are outside this pilot. Binary files, linked files, generated directories, unresolved conflicts and deleted files are not analyzed. Discovery is bounded to 25,000 paths per Git listing and 2,000 candidate source files or about 64 MiB of reads. Analysis is limited to 100 files, 256 KiB per file, 4 MiB per side and 200 findings. Check the coverage panel for exclusions. Working reviews do not enumerate unrelated non-source edits.
 
@@ -119,9 +136,13 @@ From the project you want to review, invoke the built CLI by its absolute path.
 node /path/to/dist/cli.cjs
 node /path/to/dist/cli.cjs --staged --json
 node /path/to/dist/cli.cjs --file src/profile.ts
+node /path/to/dist/cli.cjs --dependencies --json
+node /path/to/dist/cli.cjs --dependencies --osv /path/to/npm-advisories.json --json
 ~~~
 
 CLI checks use built-in rules only. Exit 0 indicates a complete supported review with no new high-impact findings, 1 indicates at least one new high-impact finding, 2 means usage or capture error, and 3 means coverage is incomplete. Exit 1 takes precedence over 3.
+
+Without an OSV file, `--dependencies` still runs all local metadata checks and returns 3 unless a new high-priority finding takes precedence. JSON results include `advisories` for npm reviews. The CLI never invokes a model.
 
 ## Project guide
 
