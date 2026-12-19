@@ -3,7 +3,7 @@
   "displayName": "DeepReview AI",
   "description": "Local JS/TS review with opt-in Ollama suggestions, isolated field-contract checks and agent activity history.",
   "publisher": "ishank2301",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "UNLICENSED",
   "repository": {
@@ -54,6 +54,16 @@
       {
         "command": "deepreview.validate",
         "title": "Validate Proposed Fix in Isolation",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.apply",
+        "title": "Review and Apply Validated Fix",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.undo",
+        "title": "Undo Last Applied Fix",
         "category": "DeepReview"
       },
       {
