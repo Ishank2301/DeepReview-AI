@@ -77,7 +77,7 @@
     return card;
   }
   // Derive this view from the exact outgoing bytes. Never render source as HTML.
-  function excerpts(body) {
+  function excerpts(body, paths = []) {
     const message = JSON.parse(body).messages.find((m) => m.role === 'user');
     const data = JSON.parse(message.content);
     const block = el('div', 'payload');
@@ -94,6 +94,17 @@
     for (const c of data.contracts)
       block.append(line(c.function + ' · Public fields · ' + c.expectedKeys.join(', ')));
     for (const h of data.staticHints) block.append(line('Line ' + h.line + ' · ' + h.rule));
+    (data.related ?? []).forEach((m, i) => {
+      const pre = el('pre', '', m.rows.map(([n, code]) => n + '  ' + code).join('\n'));
+      pre.tabIndex = 0;
+      pre.setAttribute('aria-label', m.id + ' excerpt');
+      block.append(
+        el('strong', '', m.id + ' · Imported code'),
+        el('span', 'path', paths[i]),
+        line(m.bindings.map((b) => b.local + ' ← ' + b.imported + ' · import line ' + b.line).join(' / ')),
+        pre,
+      );
+    });
     return block;
   }
   function enhanced() {
@@ -118,7 +129,8 @@
         line(
           'Review the identifiers and syntax below. Approval is for this request only and expires in four minutes.',
         ),
-        excerpts(p.body),
+        line(1 + (p.relatedFiles?.length ?? 0) + ' file(s) · Paths shown here stay local.'),
+        excerpts(p.body, p.relatedFiles),
         exact,
         group(
           'row',
@@ -137,7 +149,7 @@
       );
       if (!a)
         section.append(
-          line('Optional · Inspect the request before sharing one file’s redacted context with Ollama.'),
+          line('Preview request uses one file. Inspect every excerpt before sending it to Ollama.'),
         );
       else {
         section.append(
@@ -145,6 +157,7 @@
           line('Advisory only. Line references were checked. Verify each interpretation independently.'),
         );
         if (a.truncated) section.append(line('Only part of the change fit the context budget.'));
+        if (a.relatedFiles?.length) section.append(line('Imported context · ' + a.relatedFiles.join(', ')));
         if (!a.suggestions.length)
           section.append(line('The model returned no suggestions for this context.'));
         a.suggestions.forEach((s, i) =>
@@ -161,7 +174,36 @@
         );
       }
     }
+    if (!extra.task && !extra.plan && state.mode !== 'sample')
+      section.append(
+        btn('Preview with imports', 'related', 'link'),
+        line('Includes up to two direct imports. Only primary lines can be cited.'),
+      );
     root.append(section);
+  }
+  function dependencySummary(a) {
+    const titles = {
+      'not-loaded': 'Known advisories unscanned',
+      checked: 'Local OSV records checked',
+      partial: 'Partial advisory coverage',
+      unavailable: 'Advisory check unavailable',
+    };
+    const box = group('local-ai', el('span', 'eyebrow', 'Offline · npm'), el('h2', '', titles[a.status]));
+    if (a.status === 'checked' || a.status === 'partial') {
+      box.append(
+        line(a.matches + ' matches · ' + a.packages + ' pinned entries · ' + a.records + ' npm records'),
+        line('Newest record update · ' + a.modified.slice(0, 10)),
+        el('span', 'path', 'Catalog ' + a.digest.slice(0, 12)),
+        line('Only supplied records were checked. Confirm each match and its impact.'),
+      );
+    } else
+      box.append(
+        line(
+          'Source, lockfile and script checks run locally. Choose a trusted OSV JSON file to check known advisories.',
+        ),
+      );
+    box.append(btn('Choose OSV file…', 'osv', 'link'));
+    root.append(box);
   }
   function issue(f) {
     const box = el('details', 'finding ' + f.severity);
@@ -268,6 +310,7 @@
       'section',
       btn(state.busy ? 'Reviewing…' : 'Review working changes', 'review', 'primary wide'),
       group('two', btn('Staged', 'staged'), btn('Active file', 'file')),
+      btn('Review npm dependencies', 'dependencies', 'wide'),
     );
     controls.querySelectorAll('button').forEach((b) => (b.disabled = state.busy || !!state.repair?.task));
     if (state.busy) controls.append(btn('Cancel review', 'clear', 'link'));
@@ -294,6 +337,7 @@
         changes: 'Working changes',
         file: 'Active file',
         staged: 'Staged snapshot',
+        dependencies: 'npm dependencies',
         sample: 'Sample · fictional data',
       }[state.mode];
       const count = r.findings.length;
@@ -334,7 +378,8 @@
           line('No matching files in this selection. Check exclusions, or review the active file.'),
         );
       else if (!count) root.append(line('No findings from the completed checks. Other risks may remain.'));
-      if (state.count) enhanced();
+      if (r.advisories && !state.stale) dependencySummary(r.advisories);
+      if (state.count && state.mode !== 'dependencies') enhanced();
       if (count) {
         const results = el('section');
         const show = () => {
@@ -354,6 +399,7 @@
           ['new', 'Introduced only'],
           ['high', 'High impact'],
           ['medium', 'Medium impact'],
+          ['low', 'Low impact'],
         ]) {
           const op = el('option', '', label);
           op.value = value;
@@ -374,6 +420,10 @@
       );
       for (const x of r.excluded) scope.append(line(x.path + ' · ' + x.reason));
       root.append(scope);
+    }
+    if (r && state.mode === 'dependencies') {
+      root.append(line('Only root npm files are reviewed. No packages are installed or sent to a model.'));
+      return;
     }
     const rules = el('details', 'coverage');
     rules.append(
