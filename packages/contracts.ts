@@ -56,4 +56,5 @@ export interface Validation {
   passed: boolean;
   checks: string[];
   proposed?: string; // full modified text only if valid
+  removal?: { start: number; end: number }; // exact UTF-16 span from the parser
 }
