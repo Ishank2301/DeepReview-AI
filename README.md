@@ -1,6 +1,6 @@
 # DeepReview AI
 
-**0.4.0 · Local preview for VS Code desktop**
+**0.5.0 · Local pilot preview for VS Code desktop**
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
 
@@ -110,6 +110,14 @@ Working and staged modes require the actual Git root with a local .git directory
 - Import accepts the minimized v1 JSONL schema only. Raw provider transcripts are rejected. Imported evidence is unverified. Export writes unencrypted JSONL to a new file you select. Review it before sharing.
 - Local code snapshots are short-lived in memory. Open virtual documents and drafted prompts may be visible to other extensions and normal editor history. Avoid inspecting sensitive files in untrusted environments.
 
+### Back up or restore saved sessions
+
+Open **Library → Back up** and select a new local `.drb` file outside the repository. This includes all readable, unexpired saved sessions. An empty library or an unreadable entry blocks backup. Keep the file private. The file contains encrypted records and opaque identifiers. Record counts and sizes are visible. Backups persist until you delete them.
+
+Choose **Library → Restore** in the original workspace and VS Code profile. Restore needs the original workspace storage location, the original SecretStorage key and a filesystem supporting hard links, such as NTFS. A backup alone cannot recover a lost key. Restore can bring back deleted sessions. It checks the entire archive before publishing any record, skips expired and identical records, and refuses conflicts. If a write fails, retry the same file to add the remaining sessions. The original 30-day expiry still applies.
+
+Use **DeepReview: Preview Local Diagnostics** to inspect session counters, review timing buckets, current coverage and recording status in a read-only editor. Sample reviews are excluded from the counters. Diagnostics stay local. Inspect them before sharing.
+
 ## Verify a development checkout
 
 After the quick start, run the following checks from the repository root. Rebuild the package after source changes so the bundle and desktop tests run the latest code.
@@ -118,9 +126,16 @@ After the quick start, run the following checks from the repository root. Rebuil
 npm run format:check
 npm test
 npm run package
+npm run verify:artifact
+npm run test:artifact
 npm run test:bundle
 npm run test:host
+npm run test:pilot
 ~~~
+
+Run `npm run pilot` for the whole local sequence with mandatory tests. A failed or skipped required test stops the run. See the [pilot checklist](docs/pilot.md) for the evidence, limitations and rollback procedure.
+
+Packaging checks every VSIX entry and writes `dist/SHA256SUMS` and `dist/sbom.cdx.json`. Keep a trusted copy of the checksum separately. These local files do not prove publisher identity.
 
 The bundle test uses a local HTTP fixture for the model protocol and runs the packaged validation worker. It does not measure real model accuracy. The host smoke test starts VS Code in a temporary profile with a synthetic Git repository and leaves your normal profile unchanged. If the test cannot find the editor, set `VSCODE_EXECUTABLE` to the full path of the desktop executable.
 
