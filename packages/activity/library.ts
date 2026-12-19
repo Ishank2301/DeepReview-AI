@@ -1,6 +1,14 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ActivityEvent, isActivityEvent, MAX_EVENTS, MAX_IMPORT_BYTES, sameActivityScope } from './events';
 
@@ -22,6 +30,13 @@ const NAME = /^([0-9a-f]{32})\.dr$/;
 // On disk: version, 96-bit random IV, 128-bit authentication tag, ciphertext.
 const MAGIC = Buffer.from('DRV1');
 const MAX_SIZE = MAX_IMPORT_BYTES + 1024;
+// DRB1 | u8 count | repeated [16-byte ID, u32be size, sealed DRV1 record] | HMAC-SHA256.
+// Authenticate the collection as a whole, including order, to detect dropped entries.
+const BACKUP = Buffer.from('DRB1');
+const TAG_SIZE = 32;
+export const MAX_BACKUP_BYTES = 5 + LIMIT * (20 + MAX_SIZE) + TAG_SIZE;
+const badBackup = () => new Error('Invalid activity backup or wrong workspace key.');
+const missingKey = () => new Error('The original activity key is required for this workspace.');
 const noFollow = constants.O_NOFOLLOW ?? 0;
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 const invalid = () => new Error('Expected a bounded session of minimized activity events.');
@@ -113,11 +128,24 @@ export class Library {
     }
   }
 
-  // Serialize list, expiry, save and deletion in the extension host.
+  // Even list can expire files. Serialize every operation across windows so a
+  // backup cannot race a deletion, key creation or a partially completed import.
   private run<T>(operation: () => Promise<T>): Promise<T> {
     const task = this.pending.then(async () => {
       await this.privateDirectory();
-      return operation();
+      const lockPath = join(this.directory, 'saving.lock');
+      let lock;
+      try {
+        lock = await open(lockPath, 'wx', 0o600);
+      } catch {
+        throw new Error('Activity library is busy or unavailable. Retry after other operations finish.');
+      }
+      try {
+        return await operation();
+      } finally {
+        await lock.close();
+        await unlinkIfPresent(lockPath);
+      }
     });
     this.pending = task.then(
       () => {},
@@ -133,13 +161,16 @@ export class Library {
     return Buffer.from(value, 'hex');
   }
 
-  private async read(id: string, key: Buffer): Promise<Entry> {
+  private async read(id: string): Promise<Buffer> {
     const path = this.file(id);
     const stat = await lstat(path);
     if (!stat.isFile() || stat.size <= 32 || stat.size > MAX_SIZE) throw invalid();
     const handle = await open(path, constants.O_RDONLY | noFollow);
     const blob = Buffer.alloc(stat.size);
     try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || stat.dev !== opened.dev || stat.ino !== opened.ino || stat.size !== opened.size)
+        throw invalid();
       let offset = 0;
       while (offset < blob.length) {
         const { bytesRead } = await handle.read(blob, offset, blob.length - offset, offset);
@@ -149,6 +180,10 @@ export class Library {
     } finally {
       await handle.close();
     }
+    return blob;
+  }
+
+  private decode(id: string, key: Buffer, blob: Buffer): Entry {
     if (!blob.subarray(0, 4).equals(MAGIC)) throw invalid();
     const cipher = createDecipheriv('aes-256-gcm', key, blob.subarray(4, 16));
     cipher.setAAD(Buffer.from(this.keyName + '/' + id));
@@ -168,7 +203,7 @@ export class Library {
     }
   }
 
-  private async scan(key: Buffer | undefined): Promise<Entry[]> {
+  private async scan(key: Buffer | undefined, capture?: Map<string, Buffer>): Promise<Entry[]> {
     const result: Entry[] = [];
     this.failed = [];
     const cutoff = Date.now() - RETENTION_MS;
@@ -177,9 +212,11 @@ export class Library {
     for (const name of files) {
       const id = name.slice(0, 32);
       let entry: Entry;
+      let blob: Buffer;
       try {
         if (!key) throw invalid();
-        entry = await this.read(id, key);
+        blob = await this.read(id);
+        entry = this.decode(id, key, blob);
       } catch {
         // A bad file cannot hide the rest of the library. If its authenticated
         // timestamp is unavailable, fall back to its filesystem age for expiry.
@@ -189,7 +226,10 @@ export class Library {
         continue;
       }
       if (entry.createdAt <= cutoff) await unlinkIfPresent(this.file(id));
-      else result.push(entry);
+      else {
+        result.push(entry);
+        capture?.set(id, blob);
+      }
     }
     return result.sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -208,14 +248,6 @@ export class Library {
   async save(source: Entry['source'], events: readonly ActivityEvent[]): Promise<Entry> {
     const snapshot = validateEvents(source, events);
     return this.run(async () => {
-      // A second VS Code window must not race the first workspace key creation.
-      const lockPath = join(this.directory, 'saving.lock');
-      let lock;
-      try {
-        lock = await open(lockPath, 'wx', 0o600);
-      } catch {
-        throw new Error('Activity library is busy or unavailable. Retry after other saves finish.');
-      }
       let key: Buffer | undefined;
       try {
         key = await this.key();
@@ -235,26 +267,129 @@ export class Library {
         const body = Buffer.concat([cipher.update(JSON.stringify(entry), 'utf8'), cipher.final()]);
         const blob = Buffer.concat([MAGIC, iv, cipher.getAuthTag(), body]);
         if (blob.length > MAX_SIZE) throw invalid();
-        const file = this.file(id);
-        const temp = file + '.tmp';
-        const out = await open(temp, 'wx', 0o600);
-        try {
-          try {
-            await out.writeFile(blob);
-            await out.sync();
-          } finally {
-            await out.close();
-          }
-          await rename(temp, file);
-        } finally {
-          await unlinkIfPresent(temp);
-        }
+        await this.publish(id, blob, false);
         return entry;
       } finally {
         key?.fill(0);
-        await lock.close();
-        await unlinkIfPresent(lockPath);
       }
+    });
+  }
+
+  private async publish(id: string, blob: Buffer, restoring: boolean): Promise<void> {
+    const file = this.file(id);
+    const temp = (restoring ? this.file(randomBytes(16).toString('hex')) : file) + '.tmp';
+    const out = await open(temp, 'wx', 0o600);
+    try {
+      try {
+        await out.writeFile(blob);
+        await out.sync();
+      } finally {
+        await out.close();
+      }
+      // A restore uses an archive-supplied ID. Atomically publish only if absent.
+      if (restoring) await link(temp, file);
+      else await rename(temp, file);
+    } finally {
+      await unlinkIfPresent(temp);
+    }
+  }
+
+  private tag(key: Buffer, payload: Buffer): Buffer {
+    const auth = Buffer.from(hkdfSync('sha256', key, '', this.keyName + '/backup/v1', 32));
+    try {
+      return createHmac('sha256', auth).update(payload).digest();
+    } finally {
+      auth.fill(0);
+    }
+  }
+
+  backup(): Promise<Buffer> {
+    return this.run(async () => {
+      const key = await this.key();
+      if (!key) throw missingKey();
+      try {
+        const records = new Map<string, Buffer>();
+        await this.scan(key, records);
+        if (this.unreadable) throw new Error('Resolve unreadable entries before backing up the library.');
+        if (!records.size) throw new Error('No saved activity to back up.');
+        const parts: Buffer[] = [BACKUP, Buffer.from([records.size])];
+        for (const [id, blob] of records) {
+          const size = Buffer.alloc(4);
+          size.writeUInt32BE(blob.length);
+          parts.push(Buffer.from(id, 'hex'), size, blob);
+        }
+        const archive = Buffer.concat([...parts, Buffer.alloc(TAG_SIZE)]);
+        const payload = archive.subarray(0, -TAG_SIZE);
+        this.tag(key, payload).copy(archive, payload.length);
+        return archive;
+      } finally {
+        key.fill(0);
+      }
+    });
+  }
+
+  private unpack(key: Buffer, archive: Buffer) {
+    const payload = archive.subarray(0, -TAG_SIZE);
+    if (!timingSafeEqual(this.tag(key, payload), archive.subarray(-TAG_SIZE))) throw badBackup();
+    const count = payload[4];
+    if (!payload.subarray(0, 4).equals(BACKUP) || !count || count > LIMIT) throw badBackup();
+    const records = new Map<string, { blob: Buffer; createdAt: number }>();
+    let offset = 5;
+    for (let i = 0; i < count; i++) {
+      if (offset + 20 > payload.length) throw badBackup();
+      const id = payload.toString('hex', offset, offset + 16);
+      const size = payload.readUInt32BE(offset + 16);
+      offset += 20;
+      if (records.has(id) || size <= 32 || size > MAX_SIZE || offset + size > payload.length)
+        throw badBackup();
+      const blob = payload.subarray(offset, offset + size);
+      const { createdAt } = this.decode(id, key, blob);
+      if (createdAt > Date.now()) throw badBackup();
+      records.set(id, { blob, createdAt });
+      offset += size;
+    }
+    if (offset !== payload.length) throw badBackup();
+    return records;
+  }
+
+  async restore(data: Buffer): Promise<{ restored: number; skipped: number }> {
+    if (!Buffer.isBuffer(data) || data.length < 5 + TAG_SIZE || data.length > MAX_BACKUP_BYTES)
+      throw badBackup();
+    // Take ownership before queueing so the caller cannot change authenticated bytes.
+    const archive = Buffer.from(data);
+    return this.run(async () => {
+      const key = await this.key();
+      if (!key) throw missingKey();
+      let records;
+      try {
+        records = this.unpack(key, archive);
+      } catch {
+        throw badBackup();
+      } finally {
+        key.fill(0);
+      }
+      const existing = new Set((await readdir(this.directory)).filter((f) => NAME.test(f)));
+      const pending = new Map<string, { blob: Buffer; createdAt: number }>();
+      for (const [id, record] of records) {
+        if (record.createdAt <= Date.now() - RETENTION_MS) continue;
+        if (!existing.has(id + '.dr')) pending.set(id, record);
+        else if (!(await this.read(id)).equals(record.blob))
+          throw new Error('An existing activity entry conflicts with the backup. Nothing restored.');
+      }
+      if (existing.size + pending.size > LIMIT)
+        throw new Error('Insufficient library space. Open the library and free space before restoring.');
+      // Each published entry is complete. A retry skips already published IDs.
+      let restored = 0;
+      for (const [id, { blob, createdAt }] of pending) {
+        if (createdAt <= Date.now() - RETENTION_MS) continue;
+        try {
+          await this.publish(id, blob, true);
+        } catch {
+          throw new Error('Restore interrupted. Check disk space and hard link support, then retry.');
+        }
+        restored++;
+      }
+      return { restored, skipped: records.size - restored };
     });
   }
 
