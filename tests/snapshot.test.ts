@@ -4,7 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { capture } from '../packages/snapshot';
+import { capture, readAdvisories } from '../packages/snapshot';
+import { extendImports } from '../packages/snapshot/imports';
+import { relatedCandidates, prepareContext } from '../packages/context';
+import { review } from '../packages/review';
 
 function fixture(t: TestContext, init = true) {
   const scratch = mkdtempSync(join(tmpdir(), 'deepreview-snapshot-'));
@@ -51,6 +54,65 @@ function fixture(t: TestContext, init = true) {
   };
   return { root, scratch, git, write, commit };
 }
+
+test('tracked import capture keeps staged, working, dirty, ambiguous and untracked sources separate', async (t) => {
+  const { root, git, write, commit } = fixture(t);
+  const file = 'src/use.ts',
+    imported = 'src/api.ts';
+  write(file, 'export const value = 0;');
+  write(imported, 'export function convert(x){return x.indexValue}');
+  commit();
+  write(file, 'import {convert} from "./api";\nexport const value=convert(input);');
+  git('add', file);
+  write(imported, 'export function convert(x){return x.diskValue}');
+  write('src/api.js', 'export function convert(x){return x.untrackedValue}');
+  const s = await capture(root, { mode: 'staged' });
+  const f = await capture(root, { mode: 'file', file });
+  const signal = new AbortController().signal;
+  const add = (source: typeof s, dirty = new Set<string>()) =>
+    extendImports(root, source, relatedCandidates(source, file), dirty, signal);
+  const inspect = (source: typeof s) =>
+    prepareContext(source, { contracts: [] }, review(source, { contracts: [] }), file, true);
+  const staged = await add(s, new Set([imported]));
+  assert.match(inspect(staged).prompt, /indexValue/);
+  assert.doesNotMatch(inspect(staged).prompt, /diskValue|untrackedValue/);
+  const active = await add(f);
+  assert.match(inspect(active).prompt, /diskValue/);
+  assert.deepEqual(inspect(await add(f, new Set([imported]))).relatedFiles, []);
+  write(imported, 'export function convert(x){return x.changed}');
+  assert.notEqual(active.digest, (await add(f)).digest);
+  assert.equal(staged.digest, (await add(s)).digest);
+  git('add', 'src/api.js');
+  assert.deepEqual(inspect(await add(f)).relatedFiles, []);
+  await assert.rejects(extendImports(root, f, [imported], new Set(), AbortSignal.abort()), {
+    name: 'AbortError',
+  });
+});
+
+test('dependency snapshots compare root manifests to HEAD, bound reads and never follow local links', async (t) => {
+  const { root, write, commit } = fixture(t);
+  write('package.json', '{}');
+  write('package-lock.json', '{"lockfileVersion":3}');
+  write('sub/package.json', '{"name":"HIDDEN"}');
+  commit();
+  const dependencies = await capture(root, {
+    mode: 'dependencies',
+    overlays: new Map([['package.json', '{"name":"overlay"}']]),
+  });
+  assert.equal(dependencies.files.length, 2);
+  assert.equal(dependencies.files[0].before, '{}');
+  assert.match(dependencies.files[0].after, /overlay/);
+  assert.doesNotMatch(JSON.stringify(dependencies), /HIDDEN/);
+  write('package-lock.json', 'x'.repeat(4194305));
+  write('npm-shrinkwrap.json', '{}');
+  const large = await capture(root, { mode: 'dependencies' });
+  assert.equal(large.files.length, 1);
+  assert.ok(large.excluded.some((e) => e.path === 'npm-shrinkwrap.json'));
+  assert.ok(large.excluded.some((e) => e.path === 'package-lock.json'));
+  write('catalog.json', '[]');
+  assert.equal(await readAdvisories(join(root, 'catalog.json')), '[]');
+  await assert.rejects(readAdvisories(join(root, 'missing.json')), /OSV/);
+});
 
 test('raw HEAD, index, disk and dirty buffers remain distinct, including Unicode paths', async (t) => {
   const { root, git, write, commit } = fixture(t);
