@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as vscode from 'vscode';
 import type { Report } from '../../packages/contracts';
+import { checkRepairs } from './repairs';
 
 const filename = 'fixture.ts';
 
@@ -58,7 +59,18 @@ export async function run(): Promise<void> {
   await extension.activate();
   assert.ok(extension.isActive);
   const commands = await vscode.commands.getCommands(true);
-  for (const name of ['review', 'staged', 'file', 'clear', 'sample', 'show', 'ai', 'validate']) {
+  for (const name of [
+    'review',
+    'staged',
+    'file',
+    'clear',
+    'sample',
+    'show',
+    'ai',
+    'validate',
+    'apply',
+    'undo',
+  ]) {
     assert.ok(commands.includes('deepreview.' + name), 'Missing command ' + name);
   }
 
@@ -116,5 +128,6 @@ export async function run(): Promise<void> {
   assert.ok(receipt.cases >= 3);
   assert.ok(!Object.hasOwn(receipt, 'proposed'));
   await vscode.commands.executeCommand('deepreview.clear');
+  await checkRepairs(folders[0].uri, join(extension.extensionPath, 'dist', 'worker.cjs'));
   await writeFile(join(dirname(fixture), 'passed'), 'ok', { flag: 'wx' });
 }
