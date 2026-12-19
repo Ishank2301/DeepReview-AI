@@ -149,6 +149,7 @@ export function validateFix(snapshot: Snapshot, policy: Policy, findingId: strin
     return {
       passed: true,
       proposed,
+      removal: change.text === '' ? { start: change.start, end: change.end } : undefined,
       checks: ['Candidate parses', 'Field contract matches', 'No other finding changed'],
     };
   }
