@@ -3,9 +3,16 @@ import type { ReviewContext, Suggestion } from '../context/response';
 import type { PreparedRequest } from '../provider';
 import type { Receipt } from '../validation';
 
-export type Advisory = { file: string; model: string; truncated: boolean; suggestions: Suggestion[] };
+export type Advisory = {
+  file: string;
+  model: string;
+  truncated: boolean;
+  suggestions: Suggestion[];
+  relatedFiles?: string[];
+};
 export type PublicReceipt = Omit<Receipt, 'proposed'>;
 type Draft = {
+  recheck?: (signal: AbortSignal) => Promise<boolean>;
   file: string;
   model: string;
   context: ReviewContext;
@@ -14,6 +21,7 @@ type Draft = {
   expires: number;
 };
 type Plan = {
+  relatedFiles?: string[];
   file: string;
   model: string;
   truncated: boolean;
@@ -52,6 +60,7 @@ export class ReviewSession {
             token: d.token,
             digest: d.request.digest,
             lines: d.context.lines.length,
+            relatedFiles: d.context.relatedFiles,
           }
         : undefined;
     return { task: this.active?.task, plan, advisory: this.advisory, receipts: [...this.receipts.values()] };
@@ -72,9 +81,9 @@ export class ReviewSession {
     this.receipts.clear();
     this.advisory = undefined;
   }
-  private async check(signal: AbortSignal) {
+  private async check(signal: AbortSignal, recheck?: Draft['recheck']) {
     signal.throwIfAborted();
-    const ok = await this.fresh(signal);
+    const ok = (await this.fresh(signal)) && (!recheck || (await recheck(signal)));
     signal.throwIfAborted();
     if (!ok || this.closed) throw new Error('The review changed. Review it again before continuing.');
   }
@@ -101,7 +110,7 @@ export class ReviewSession {
       this.advisory = undefined;
       const draft = await create(signal);
       if (!draft) return;
-      await this.check(signal);
+      await this.check(signal, draft.recheck);
       this.draft = { ...draft, token: randomUUID(), expires: this.now() + 4 * 60_000 };
       this.expiry = setTimeout(() => {
         this.erase();
@@ -124,7 +133,7 @@ export class ReviewSession {
     this.erase();
     return this.use('Reviewing with Ollama', async (signal) => {
       if (!(await consent(preview))) return;
-      await this.check(signal);
+      await this.check(signal, draft.recheck);
       if (
         this.now() >= draft.expires ||
         draft.request.body !== preview.body ||
@@ -132,11 +141,12 @@ export class ReviewSession {
       )
         throw new Error('The request expired or changed. Prepare it again.');
       const text = await send(draft.request, preview.digest, signal);
-      await this.check(signal);
+      await this.check(signal, draft.recheck);
       const suggestions = parse(text, draft.context);
       this.advisory = {
         file: draft.file,
         model: draft.model,
+        relatedFiles: draft.context.relatedFiles,
         truncated: draft.context.truncated,
         suggestions,
       };
