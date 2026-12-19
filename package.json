@@ -1,9 +1,9 @@
 {
   "name": "deepreview-ai",
   "displayName": "DeepReview AI",
-  "description": "Local JS/TS review with opt-in Ollama suggestions, isolated field-contract checks and agent activity history.",
+  "description": "Local JS/TS security checks, opt-in cross-file Ollama review, offline npm risk checks and guarded editor fixes.",
   "publisher": "ishank2301",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "UNLICENSED",
   "repository": {
@@ -44,6 +44,21 @@
       {
         "command": "deepreview.file",
         "title": "Review Active File",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.dependencies",
+        "title": "Review npm Dependencies",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.osv",
+        "title": "Review npm Dependencies with Local OSV File",
+        "category": "DeepReview"
+      },
+      {
+        "command": "deepreview.related",
+        "title": "Preview AI Review with Direct Imports",
         "category": "DeepReview"
       },
       {
@@ -159,6 +174,7 @@
     "esbuild": "0.28.2",
     "prettier": "3.6.2",
     "quickjs-emscripten-core": "0.32.0",
+    "semver": "7.8.6",
     "typescript": "5.9.3"
   }
 }
