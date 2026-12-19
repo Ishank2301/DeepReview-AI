@@ -607,6 +607,20 @@
       list,
       btn('Refresh library', 'history', 'link'),
     );
+    const backup = btn('Back up', 'backup'),
+      restore = btn('Restore', 'restore');
+    backup.disabled = restore.disabled = !!a.transferring;
+    root.append(
+      group(
+        'section',
+        el('h2', '', 'Encrypted backup'),
+        line(
+          'Restore saved sessions in this workspace with the original VS Code key. Delete backup files separately.',
+        ),
+        group('two', backup, restore),
+        btn('Preview local diagnostics', 'diagnostics', 'link'),
+      ),
+    );
   }
   window.addEventListener('message', (e) => {
     if (!e.data?.tab) return;
