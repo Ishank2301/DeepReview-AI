@@ -94,6 +94,44 @@ test('CLI reports missing baseline and parse exclusions as incomplete', (t) => {
   assert.match(invalid.stdout, /Syntax/);
 });
 
+test('dependency review works offline, labels missing OSV data and suppresses raw sources', (t) => {
+  const { git, run, write } = fixture(t);
+  git('init', '-q');
+  write('package.json', '{}');
+  write('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }));
+  git('add', '--all');
+  git('commit', '-qm', 'base');
+  const packages = {
+    '': {},
+    'node_modules/mock-lib': {
+      version: '1.0.0',
+      resolved: 'https://example.invalid/HIDDEN',
+      integrity: 'sha512-1234',
+    },
+  };
+  write('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages }));
+  const partial = run('--dependencies', '--json');
+  assert.equal(partial.status, 3);
+  assert.equal(JSON.parse(partial.stdout).advisories.status, 'not-loaded');
+  write(
+    'catalog.json',
+    JSON.stringify({
+      id: 'TEST-0001',
+      modified: '2024-01-01T00:00:00Z',
+      affected: [{ package: { ecosystem: 'npm', name: 'mock-lib' }, versions: ['1.0.0'] }],
+    }),
+  );
+  const matched = run('--dependencies', '--osv', 'catalog.json', '--json');
+  assert.equal(matched.status, 1);
+  const report = JSON.parse(matched.stdout);
+  assert.equal(report.advisories.matches, 1);
+  assert.equal(report.findings[0].rule, 'dependency.osv');
+  assert.doesNotMatch(matched.stdout, /HIDDEN|example.invalid/);
+  assert.equal(run('--staged', '--dependencies').status, 2);
+  assert.equal(run('--osv', 'catalog.json').status, 2);
+  assert.equal(run('--dependencies', '--osv', 'missing.json').status, 2);
+});
+
 test('CLI rejects ambiguous and unsafe arguments without echoing them', (t) => {
   const { run } = fixture(t);
   for (const args of [
