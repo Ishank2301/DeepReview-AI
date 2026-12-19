@@ -1,6 +1,6 @@
 # DeepReview AI
 
-**0.2.0 · Local preview for VS Code desktop**
+**0.3.0 · Local preview for VS Code desktop**
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
 
@@ -47,7 +47,7 @@ export function publicProfile(p: {id: string, name: string, internalNote: string
 }
 ~~~
 
-The rule checks explicit object returns. It can preview removal of one extra property in simple cases. Ambiguous functions, computed keys, spreads and nontrivial returns are unsupported. Static revalidation checks parsing and resulting findings. **DeepReview never applies these proposals, saves source files, commits or pushes.**
+The rule checks explicit object returns. It can preview removal of one extra property in simple cases. Ambiguous functions, computed keys, spreads and nontrivial returns are unsupported. Static revalidation checks parsing and resulting findings. **An approved fix changes only the open editor. DeepReview never saves source files, stages changes, commits or pushes.**
 
 ### Validate a proposed fix in isolation
 
@@ -56,6 +56,18 @@ Expand a fixable finding, choose **Validate in isolation** and confirm **Validat
 The validator reconstructs the same proposal as **Preview fix**. It requires a single approved field contract in the file and a simple return mapping like the example above. It extracts only the selected mapping, checks its syntax and runs it before and after the change in two fresh QuickJS WebAssembly instances. The guest receives synthetic plain objects and has no host APIs, file access, network or module loader. Each run has a 4 MiB guest heap, 128 KiB stack and 500 ms execution budget. A separate worker limits the overall task.
 
 A passing result means all four original outputs included the extra field and every proposed output preserved exactly the approved keys and values. Expand **Validation details** to see the checks and fingerprints for the snapshot, candidate and runtime. Unsupported or incomplete checks stay unverified. The check cannot establish behavior with getters, callers, side effects or real application data. No project tests, install scripts or model-generated code run.
+
+### Apply a verified fix and undo it
+
+To try this locally, copy the example above into a new `profile.ts` in a trusted folder. Use a saved UTF-8 file without a byte order mark, with consistent line endings. Turn off VS Code Auto Save before continuing. The built-in sample and staged reviews stay read-only.
+
+1. Run **DeepReview: Set Public Fields for Current File**. Enter `publicProfile`, then `id, name`. The extension reviews the active file.
+2. Expand the finding. Use **Preview fix** to inspect the diff, then **Validate in isolation** and **Validate copies**. A passing check makes **Review and apply** available on a complete working or active-file review.
+3. Inspect the proposed removal and choose **Apply to editor**. Each prompt is single-use and expires after 90 seconds. Cancellation, a modified review, an unsaved target or an editor version change blocks the edit. AI suggestions cannot be applied.
+4. DeepReview compares the resulting editor text with the validated candidate and rescans the file. Check the status at the top of Review. You control when to save. If you save unchanged text, DeepReview checks the saved file against the candidate.
+5. To reverse the change, select **Undo fix** and confirm **Undo in editor**. Undo restores the removed field, which could expose the private value again. The extension checks the document version, current text and disk contents first. Later edits disable this action. Compare the original and proposed versions with your current text to resolve differences manually.
+
+Only the latest repair is retained in memory. Dismissing the record, clearing the review, closing the document, changing workspace or reloading the extension discards the guarded undo option. An incomplete recheck leaves the edit visible for inspection. You can still undo if the result is unchanged.
 
 ### Optional contextual AI review
 
@@ -121,4 +133,4 @@ CLI checks use built-in rules only. Exit 0 indicates a complete supported review
 | [Tests](tests) and [scripts](scripts) | Automated checks, packaging and desktop verification |
 | [Changelog](CHANGELOG.md) and [design packet](docs/blueprint/README.md) | Implemented changes and the proposed roadmap |
 
-The [original concept](docs/original-concept.md) describes an earlier website analysis idea. Its setup instructions and the legacy `fredo.py` file are unrelated to this extension. The web platform, GitHub App, automated patch application and hosted reasoning remain future work. Bundled TypeScript and QuickJS license notices are included in the package.
+The [original concept](docs/original-concept.md) describes an earlier website analysis idea. Its setup instructions and the legacy `fredo.py` file are unrelated to this extension. The web platform, GitHub App, multi-file repairs and hosted reasoning remain future work. Bundled TypeScript and QuickJS license notices are included in the package.
