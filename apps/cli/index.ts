@@ -1,14 +1,18 @@
 import { isAbsolute } from 'node:path';
 import type { CaptureOptions, Report, Snapshot } from '../../packages/contracts';
-import { capture } from '../../packages/snapshot';
+import { capture, readAdvisories } from '../../packages/snapshot';
+import { dependencyReport } from '../../packages/advisories';
 import { review } from '../../packages/review';
 
 const USAGE = [
   'Usage: node dist/cli.cjs [--staged | --file RELATIVE_FILE] [--json]',
+  '       node dist/cli.cjs --dependencies [--osv LOCAL_JSON_FILE] [--json]',
   '',
   'Review tracked JS/TS working changes against HEAD from a Git repository root.',
   '  --staged     Compare the index to HEAD, ignoring unstaged edits.',
   '  --file PATH  Review one workspace file, including untracked files.',
+  '  --dependencies  Check root npm files against HEAD. No installation or network.',
+  '  --osv PATH      Match pinned versions against selected local npm OSV records.',
   '  --json       Print one JSON document, including on error.',
   '  --help       Show this help.',
   '',
@@ -23,13 +27,20 @@ function safe(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '?');
 }
 
-function parse(args: string[]): CaptureOptions | undefined {
+function parse(args: string[]): (CaptureOptions & { catalog?: string }) | undefined {
   let selection: CaptureOptions | undefined;
+  let catalog: string | undefined;
   let json = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
-    else if (arg === '--staged' && !selection) selection = { mode: 'staged' };
+    else if (arg === '--dependencies' && !selection) selection = { mode: 'dependencies' };
+    else if (arg === '--osv' && !catalog) {
+      const value = args[++i];
+      if (!value || value.startsWith('--') || safe(value) !== value || !value.toLowerCase().endsWith('.json'))
+        return;
+      catalog = value;
+    } else if (arg === '--staged' && !selection) selection = { mode: 'staged' };
     else if (arg === '--file' && !selection) {
       const raw = args[++i];
       if (!raw || raw.startsWith('--') || isAbsolute(raw) || safe(raw) !== raw || raw.includes(':')) return;
@@ -38,7 +49,8 @@ function parse(args: string[]): CaptureOptions | undefined {
       selection = { mode: 'file', file };
     } else return;
   }
-  return selection ?? { mode: 'changes' };
+  if (catalog && selection?.mode !== 'dependencies') return;
+  return { ...(selection ?? { mode: 'changes' }), catalog };
 }
 
 function emitJSON(value: unknown) {
@@ -64,6 +76,7 @@ function output(snapshot: Snapshot, report: Report, json: boolean): number {
       unknownBaselines,
       digest: report.digest,
       checks: report.checks,
+      advisories: report.advisories,
       excluded: report.excluded,
       findings: report.findings,
     });
@@ -73,14 +86,30 @@ function output(snapshot: Snapshot, report: Report, json: boolean): number {
         snapshot.mode +
         ' • ' +
         snapshot.files.length +
-        ' JS/TS file(s) • ' +
+        (snapshot.mode === 'dependencies' ? ' npm file(s) • ' : ' JS/TS file(s) • ') +
         report.findings.length +
         ' finding(s) • ' +
         newHighCount +
         ' new high',
     );
     if (report.checks.length) console.log('Static checks: ' + report.checks.map(safe).join(', '));
-    else console.log('No in-scope JavaScript or TypeScript files to review.');
+    else console.log('No supported files to review.');
+    const a = report.advisories;
+    if (a) {
+      console.log(
+        'Local advisories • ' +
+          a.status +
+          ' • ' +
+          a.records +
+          ' npm records • ' +
+          a.packages +
+          ' pinned entries • ' +
+          a.matches +
+          ' matches',
+      );
+      if (a.digest) console.log('Catalog SHA-256 • ' + a.digest);
+      if (a.modified) console.log('Newest included modification • ' + a.modified);
+    }
     for (const f of report.findings) {
       console.log(
         '\n' +
@@ -120,14 +149,21 @@ async function main(args: string[]): Promise<number> {
   if (options) {
     try {
       const snapshot = await capture(process.cwd(), options);
+      if (options.mode === 'dependencies') {
+        const body = options.catalog ? await readAdvisories(options.catalog) : undefined;
+        return output(snapshot, dependencyReport(snapshot, body), json);
+      }
       return output(snapshot, review(snapshot, { contracts: [] }), json);
     } catch {
       // Avoid echoing arbitrary file paths, Git errors, or repository content.
     }
   }
-  const error = options
-    ? 'Review failed. Check Git and workspace access, open a repository root or use --file RELATIVE_FILE.'
-    : 'Invalid arguments. Use node dist/cli.cjs --help for usage.';
+  const error =
+    options?.mode === 'dependencies'
+      ? 'Check workspace access and the optional local OSV JSON file (16 MiB limit).'
+      : options
+        ? 'Review failed. Check Git and workspace access, open a repository root or use --file RELATIVE_FILE.'
+        : 'Invalid arguments. Use node dist/cli.cjs --help for usage.';
   if (json) emitJSON({ version: 1, status: 'error', complete: false, error });
   else console.error(error);
   return 2;
