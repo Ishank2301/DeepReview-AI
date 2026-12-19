@@ -3,6 +3,8 @@ export interface ReviewContext {
   prompt: string;
   lines: number[];
   truncated: boolean;
+  // Local-only preview labels in related excerpt order. Never serialize with the provider request.
+  relatedFiles?: string[];
 }
 
 export interface Suggestion {
