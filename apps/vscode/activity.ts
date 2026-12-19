@@ -1,4 +1,5 @@
 import * as v from 'vscode';
+import { readBackup, writeBackup } from '../../packages/activity/backup-file';
 import { constants } from 'node:fs';
 import { access, realpath, open, lstat } from 'node:fs/promises';
 import { join, delimiter, isAbsolute, relative, sep } from 'node:path';
@@ -41,6 +42,7 @@ export class Activity {
   private observer?: Observer;
   private terminal?: v.Terminal;
   private pending = false;
+  private transferring = false;
   private events: ActivityEvent[] = [];
   private source: Entry['source'] | 'sample' = 'observer';
   private entries: Entry[] = [];
@@ -70,10 +72,20 @@ export class Activity {
   get size() {
     return this.events.length;
   }
+  health() {
+    return {
+      recording: this.recording,
+      events: this.events.length,
+      gaps: this.events.filter((e) => e.kind === 'gap').length,
+      storageAvailable: !!this.library,
+      unreadableAtLastScan: this.library?.unreadable ?? null,
+    };
+  }
   state() {
     return {
       recording: this.recording,
       source: this.source,
+      transferring: this.transferring,
       total: this.size,
       summary: summarizeActivity(this.events),
       events: this.events.map((e) => ({
@@ -178,6 +190,72 @@ export class Activity {
     this.update();
     await previous?.dispose();
   }
+  async transfer(action: 'backup' | 'restore') {
+    const library = this.library;
+    if (!library) throw new Error('Local workspace storage is unavailable.');
+    if (this.transferring) throw new Error('Finish the current library transfer first.');
+    this.transferring = true;
+    this.update();
+    try {
+      const filters = { 'Encrypted DeepReview backup': ['drb'] };
+      if (action === 'backup') {
+        const uri = await v.window.showSaveDialog({
+          title: 'Back up saved sessions to a new encrypted file',
+          filters,
+        });
+        if (!uri) return;
+        if (uri.scheme !== 'file' || uri.authority) throw new Error('Choose a local backup destination.');
+        if (
+          !(await v.window.showWarningMessage(
+            'Back up all saved sessions?',
+            {
+              modal: true,
+              detail:
+                'Only the original workspace with its VS Code secret key can restore this backup. Store it privately outside the repository. Delete it separately when no longer needed.\n\n' +
+                uri.fsPath,
+            },
+            'Create backup',
+          ))
+        )
+          return;
+        const data = await library.backup();
+        await writeBackup(uri.fsPath, data);
+        void v.window.showInformationMessage('Encrypted DeepReview backup saved. The key stays in VS Code.');
+      } else {
+        const selected = await v.window.showOpenDialog({
+          title: 'Restore a DeepReview backup',
+          filters,
+          canSelectMany: false,
+          canSelectFolders: false,
+        });
+        const uri = selected?.[0];
+        if (!uri) return;
+        if (uri.scheme !== 'file' || uri.authority) throw new Error('Select a local backup file.');
+        const data = await readBackup(uri.fsPath);
+        if (
+          !(await v.window.showWarningMessage(
+            'Restore missing saved sessions?',
+            {
+              modal: true,
+              detail:
+                'This may bring back deleted sessions. Identical or expired sessions are skipped. Nothing is overwritten. Original expiry dates still apply.\n\n' +
+                uri.fsPath,
+            },
+            'Restore sessions',
+          ))
+        )
+          return;
+        const result = await library.restore(data);
+        void v.window.showInformationMessage(
+          'DeepReview restored ' + result.restored + ' sessions and skipped ' + result.skipped + '.',
+        );
+      }
+    } finally {
+      this.transferring = false;
+      this.update();
+      await this.refresh();
+    }
+  }
   async importLog() {
     this.ensureIdle();
     const choice = await v.window.showOpenDialog({
@@ -208,6 +286,8 @@ export class Activity {
     }
   }
   async action(action: string, id: string) {
+    if (this.transferring && ['save', 'deleteSession'].includes(action))
+      throw new Error('Finish the current library transfer first.');
     const entry = this.entries.find((e) => e.id === id);
     if (action === 'save') {
       this.ensureIdle();
