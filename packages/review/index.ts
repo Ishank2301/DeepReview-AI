@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
 import type { Snapshot, Finding, Policy, Report, Validation, Source } from '../contracts';
-import { inspect, inspectContract, Issue } from './rules';
+import { inspect, inspectContract, Issue, securityInspector } from './rules';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const rank = { high: 0, medium: 1, low: 2 };
@@ -43,10 +43,12 @@ function scan(path: string, code: string, policy: Policy): Scan {
       );
       entries.push({ issue, line: pos.line + 1, column: pos.character + 1, signature });
     };
+    const checkSecurity = securityInspector(sf);
     const stack: ts.Node[] = [sf];
     while (stack.length) {
       const n = stack.pop()!;
       inspect(n, emit);
+      checkSecurity(n, emit);
       ts.forEachChild(n, (c) => {
         stack.push(c);
       });
@@ -120,6 +122,8 @@ export function review(snapshot: Snapshot, policy: Policy): Report {
     'JS/TS syntax patterns',
     'Credential and log heuristics',
     'Dynamic HTML assignments',
+    'Dynamic JavaScript and Node shell calls',
+    'Node TLS verification settings',
     'Async callbacks and conditional logic',
   ];
   if (policy.contracts.some((c) => snapshot.files.some((f) => c.path === f.path)))
