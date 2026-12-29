@@ -1,5 +1,9 @@
 # DeepReview AI
 
+**[Live Demo](https://ishank2301.github.io/DeepReview-AI/)** · Explore a simulated review and replay the activity timeline with synthetic data. The browser walkthrough runs entirely on your device. To inspect your own code, install the TypeScript extension for VS Code below.
+
+To run the walkthrough locally, open [walkthrough.html](docs/blueprint/walkthrough.html) in a browser. It uses plain HTML, CSS and JavaScript and requires no environment variables.
+
 **0.5.0 · Local pilot preview for VS Code desktop**
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
