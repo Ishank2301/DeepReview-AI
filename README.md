@@ -7,7 +7,7 @@ The hosted Node.js API parses a submitted snippet with TypeScript and uses the e
 After installing the root dependencies, use Node 24 to run `node web-check/prepare.mjs ../deepreview-release` and deploy the generated directory as a Vercel project. No environment variables are required. Test with a comparison to NaN and confirm that changing it to `Number.isNaN(value)` clears the finding.
 
 
-**[Original offline walkthrough](https://ishank2301.github.io/DeepReview-AI/)** · Explore a simulated review and replay the activity timeline with synthetic data. The browser walkthrough runs entirely on your device. To inspect your own code, install the TypeScript extension for VS Code below.
+**Local offline edition** · Explore a simulated review and replay the activity timeline with synthetic data. The browser walkthrough runs entirely on your device. To inspect your own code, install the TypeScript extension for VS Code below.
 
 To run the walkthrough locally, open [walkthrough.html](docs/blueprint/walkthrough.html) in a browser. It uses plain HTML, CSS and JavaScript and requires no environment variables.
 
