@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeepReview · Check a snippet</title>
+<style>
+*{box-sizing:border-box}body{background:#101820;color:#e9f1f6;font:17px/1.55 system-ui;margin:6vh auto;max-width:920px;padding:0 5vw}
+strong,a{color:#8ae4cc}h1{font-size:clamp(32px,5vw,52px);line-height:1.08;letter-spacing:-.045em;margin:24px 0}
+textarea{display:block;font:16px/1.6 monospace;width:100%;background:#081018;border:1px solid #688599;border-radius:10px;color:white;padding:18px;margin:10px 0}
+button{font:inherit;font-weight:bold;color:#0a1721;background:#8ae4cc;padding:12px 22px;border:0;border-radius:9px;cursor:pointer}
+article{padding:16px 0;border-top:1px solid #688599}section{color:#b7ccd8;margin:20px 0}
+</style><main><strong>DEEPREVIEW / TYPESCRIPT</strong><h1>Check a code snippet</h1>
+<section>Loading active checks…</section>
+<p>Submit only non-sensitive JavaScript or TypeScript. The API parses your snippet without running or saving it. For private code, use the <a href="https://github.com/Ishank2301/DeepReview-AI">local VS Code extension</a>.</p>
+<form><label>Source code<textarea rows="9" maxlength="18000" required spellcheck="false"></textarea></label><button>Review snippet</button></form>
+<p role="status"></p><div></div></main><script>
+const get=s=>document.querySelector(s), statusLine=get('[role=status]');
+fetch('/api/health').then(r=>r.json()).then(x=>get('section').textContent=x.rules.map(r=>r.title).join(' · ')).catch(()=>get('section').textContent='Could not load rules.');
+get('form').onsubmit=async e=>{
+ e.preventDefault();get('div').replaceChildren();get('button').disabled=true;statusLine.textContent='Checking…';
+ try{
+  const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:get('textarea').value})});
+  const x=await r.json();if(x.error){statusLine.textContent=x.error;return}
+  statusLine.textContent=x.results.length+' findings across three correctness checks. Up to 50 displayed.';
+  for(const f of x.results){const el=document.createElement('article'),title=document.createElement('strong');title.textContent='Line '+f.line+' · '+f.title;el.append(title,document.createElement('br'),document.createTextNode(f.remediation));get('div').append(el)}
+ }catch{statusLine.textContent='Check failed. Try a shorter snippet or retry later.'}finally{get('button').disabled=false}
+};
+</script></html>
