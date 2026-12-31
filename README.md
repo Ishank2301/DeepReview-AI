@@ -4,7 +4,7 @@
 
 The hosted Node.js API parses a submitted snippet with TypeScript and uses the extension’s three correctness checks. SQLite supplies rule descriptions and fixes. Use only non-sensitive excerpts. The service does not run or save your code. Full workspace and staged-change review require VS Code.
 
-After installing the root dependencies, use Node 24 to run `node web-check/prepare.mjs ../deepreview-release` and deploy the generated directory as a Vercel project. No environment variables are required. Test with a comparison to NaN and confirm that changing it to `Number.isNaN(value)` clears the finding.
+After installing the root dependencies, use Node 24 to run `node web-check/prepare.mjs ../deepreview-release` and deploy the generated directory as a Vercel project. Always use an empty output directory so an older SQLite catalog cannot carry obsolete rules into the release. No environment variables are required. Test with a comparison to NaN and confirm that changing it to `Number.isNaN(value)` clears the finding.
 
 
 **Local offline edition** · Explore a simulated review and replay the activity timeline with synthetic data. The browser walkthrough runs entirely on your device. To inspect your own code, install the TypeScript extension for VS Code below.
@@ -14,6 +14,15 @@ To run the walkthrough locally, open [walkthrough.html](docs/blueprint/walkthrou
 **0.5.0 · Local pilot preview for VS Code desktop**
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
+
+## Next-stage engineering
+
+[Engineering roadmap](ROADMAP.md)
+
+1. **Hardening** — Guard the SQLite catalog and return the first 50 findings in source order.
+2. **Delivery** — Test the web bundle and VSIX independently before promotion.
+3. **Measurement** — Compare rule accuracy and parse latency against versioned fixtures.
+4. **Expansion** — Compare two snippets and collect optional local feedback.
 
 ## Quick start from GitHub
 
