@@ -172,6 +172,7 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
+    "test:web": "tsc -p web-check/tsconfig.json && node --test web-check/review.test.mjs",
     "build": "npm run compile && node scripts/build.mjs",
     "test": "npm run compile && node --test out/tests/*.test.js",
     "package": "npm run build && vsce package --no-dependencies --pre-release --skip-license --out dist/deepreview-ai.vsix && node scripts/artifact.mjs",

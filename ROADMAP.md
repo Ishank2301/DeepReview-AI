@@ -6,11 +6,13 @@ The VS Code extension reviews local workspace changes. The hosted checker accept
 
 ## Phase 1 · Immediate hardening and technical debt
 
-- [ ] Replace the regular expression in `web-check/prepare.mjs` with explicit metadata shared with `packages/review/rules.ts`. Build a fresh database, check unique IDs and compare the exact set with the enabled rules. A row count of three alone cannot detect a substituted rule.
-- [ ] Move database opening in `web-check/review.ts` inside guarded error handling. Return 503 for a missing catalog and reserve 422 for unprocessable source. Add a typed request boundary and include the web handler in a dedicated type check. The root TypeScript configuration currently omits it.
-- [ ] Make the 50-result cap visible. Traverse in source order before truncating, since the current stack visits later siblings first. Test malformed input, blank text and the 18,000-character boundary.
+- [x] Replace the regular expression in `web-check/prepare.mjs` with explicit metadata shared with `packages/review/rules.ts`. Build a fresh database, check unique IDs and compare the exact set with the enabled rules. A row count of three alone cannot detect a substituted rule.
+- [x] Move database opening in `web-check/review.ts` inside guarded error handling. Return 503 for a missing catalog and reserve 422 for unprocessable source. Add a typed request boundary and include the web handler in a dedicated type check. The root TypeScript configuration currently omits it.
+- [x] Make the 50-result cap visible. Traverse in source order before truncating, since the current stack visits later siblings first. Test malformed input, blank text and the 18,000-character boundary.
 
 **Acceptance** — A fixture with 52 independent findings returns the first 50 in source order and a truncation notice. A missing catalog yields a controlled response without a local path. A corrected NaN comparison clears its finding.
+
+**Phase 1 verification** — Run `npm run test:web` for malformed and boundary inputs, ordering, truncation and corrupted or missing rule catalogs. The extension suite remains available through `npm test`.
 
 ## Phase 2 · Production infrastructure and CI/CD
 

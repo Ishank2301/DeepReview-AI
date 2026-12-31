@@ -18,7 +18,7 @@ get('form').onsubmit=async e=>{
  try{
   const r=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:get('textarea').value})});
   const x=await r.json();if(x.error){statusLine.textContent=x.error;return}
-  statusLine.textContent=x.results.length+' findings across three correctness checks. Up to 50 displayed.';
+  statusLine.textContent=x.truncated ? 'Showing the first 50 findings in source order. More findings were omitted.' : x.results.length+' findings.';
   for(const f of x.results){const el=document.createElement('article'),title=document.createElement('strong');title.textContent='Line '+f.line+' · '+f.title;el.append(title,document.createElement('br'),document.createTextNode(f.remediation));get('div').append(el)}
  }catch{statusLine.textContent='Check failed. Try a shorter snippet or retry later.'}finally{get('button').disabled=false}
 };

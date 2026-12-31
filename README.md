@@ -15,6 +15,8 @@ To run the walkthrough locally, open [walkthrough.html](docs/blueprint/walkthrou
 
 Review JavaScript and TypeScript changes before committing. Inspect a finding, open its exact location, or draft a follow-up prompt. An optional Claude Code observer describes reported tool actions and permission requests. The static review works without recording, accounts, model access or an internet connection.
 
+Run `npm run test:web` to type-check the HTTP handler and test the release catalog and parser. Each build recreates the catalog. The checker shows up to 50 findings in source order and flags truncated results.
+
 ## Next-stage engineering
 
 [Engineering roadmap](ROADMAP.md)

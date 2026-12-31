@@ -1,3 +1,4 @@
+import correctness from './correctness.json';
 import ts from 'typescript';
 import type { Finding, PublicContract } from '../contracts';
 
@@ -82,14 +83,9 @@ export function inspect(node: ts.Node, emit: (issue: Issue) => void): void {
     ) {
       emit({
         node,
-        rule: 'correctness.async-foreach',
+        ...correctness['async-foreach'],
         severity: 'medium',
         confidence: 'medium',
-        title: 'Async work may finish after its caller',
-        detail: 'Array.forEach does not wait for promises returned by its callback.',
-        evidence: 'An async callback is supplied to a method named forEach. Confirm this is an array.',
-        remediation:
-          'For an array, await an explicit loop or await a collection of promises. Test completion and error handling.',
       });
     }
   }
@@ -105,13 +101,9 @@ export function inspect(node: ts.Node, emit: (issue: Issue) => void): void {
     ) {
       emit({
         node,
-        rule: 'correctness.nan-comparison',
+        ...correctness['nan-comparison'],
         severity: 'medium',
         confidence: 'high',
-        title: 'Equality cannot detect NaN',
-        detail: 'The standard NaN value is unequal to itself.',
-        evidence: 'An equality or inequality expression directly compares a value with NaN.',
-        remediation: 'Use Number.isNaN for a numeric value. Test both a normal number and NaN.',
       });
     }
     if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -122,14 +114,9 @@ export function inspect(node: ts.Node, emit: (issue: Issue) => void): void {
       ) {
         emit({
           node,
-          rule: 'correctness.condition-assignment',
+          ...correctness['condition-assignment'],
           severity: 'medium',
           confidence: 'medium',
-          title: 'A condition changes a value',
-          detail: 'An assignment can change the branch outcome and mutate state.',
-          evidence: 'A direct assignment is the test of an if or loop statement.',
-          remediation:
-            'Check whether equality was intended. If mutation is deliberate, make the assignment explicit before testing.',
         });
       }
       if (
