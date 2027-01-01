@@ -34,4 +34,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Install the desktop editor for extension host tests
+        run: |
+          curl -fSL --retry 3 https://update.code.visualstudio.com/1.100.3/linux-x64/stable -o "$RUNNER_TEMP/vscode.tar.gz"
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          echo "VSCODE_EXECUTABLE=$RUNNER_TEMP/VSCode-linux-x64/code" >> "$GITHUB_ENV"
       - run: xvfb-run -a npm run pilot
