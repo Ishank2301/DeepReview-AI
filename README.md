@@ -192,3 +192,9 @@ Without an OSV file, `--dependencies` still runs all local metadata checks and r
 | [Changelog](CHANGELOG.md) and [design packet](docs/blueprint/README.md) | Implemented changes and the proposed roadmap |
 
 The [original concept](docs/original-concept.md) describes an earlier website analysis idea. Its setup instructions and the legacy `fredo.py` file are unrelated to this extension. The web platform, GitHub App, multi-file repairs and hosted reasoning remain future work. Bundled TypeScript and QuickJS license notices are included in the package.
+
+## Phase 2 operations
+
+Run `docker compose up -d --build --wait review` then `docker compose --profile test run --build --rm browser`. The unprivileged service listens on localhost port 8080. The browser checks an invalid comparison and its correction. Stop with `docker compose down`.
+
+GitHub Actions builds the VSIX separately from the web release. On a green run, download the checker artifact into an empty directory, link the existing Vercel project there and run `vercel deploy`. Run `SITE=https://preview.example python web-check/browser.py` from the checkout against an accessible preview with Playwright Chromium installed. For protected previews use authenticated Vercel CLI requests to health and review first. Promote with `vercel promote <verified-url>` only if the catalog loads and the finding counts are 1 and 0. Promote the previous known-good deployment to restore the bundle and its matching rules database as one unit. No extension install is part of this operation.

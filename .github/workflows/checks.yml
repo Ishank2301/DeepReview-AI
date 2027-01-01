@@ -1,0 +1,37 @@
+name: Review verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check && npm test && npm run test:web
+      - run: docker compose up -d --build --wait review
+      - run: docker compose --profile test run --build --rm browser
+      - run: node web-check/prepare.mjs release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checker
+          path: release/
+          retention-days: 14
+      - if: always()
+        run: docker compose down -v
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: xvfb-run -a npm run pilot

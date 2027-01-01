@@ -1,0 +1,19 @@
+services:
+  review:
+    build:
+      context: .
+      target: runtime
+    ports: ["127.0.0.1:8080:8080"]
+    read_only: true
+    cap_drop: [ALL]
+  browser:
+    profiles: [test]
+    build:
+      context: .
+      target: browser
+    environment:
+      SITE: http://review:8080
+    depends_on:
+      review:
+        condition: service_healthy
+    shm_size: 1gb

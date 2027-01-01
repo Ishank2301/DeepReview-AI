@@ -1,0 +1,8 @@
+**
+!package.json
+!package-lock.json
+!packages/
+!packages/review/
+!packages/review/**
+!web-check/
+!web-check/**
