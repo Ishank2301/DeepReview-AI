@@ -16,11 +16,13 @@ The VS Code extension reviews local workspace changes. The hosted checker accept
 
 ## Phase 2 · Production infrastructure and CI/CD
 
-- [ ] Add a multi-stage Dockerfile for the web checker. Build with Node 24, the lockfile and esbuild. Copy only the bundle, read-only catalog, HTML and a small HTTP adapter into an unprivileged runtime. Use Docker Compose to run the adapter and browser checks without mounting a developer workspace.
-- [ ] Run `npm ci --ignore-scripts`, `npm run format:check`, `npm test` and the web type and contract suites on GitHub Actions. Keep the VSIX packaging and host tests in a separate display-enabled job using `npm run pilot`. Verify that sample review and guarded undo still work.
-- [ ] Deploy the generated web directory to a Vercel preview. Probe `/api/health`, submit a harmless example and its correction, then promote the same artifact. Keep a previous bundle and its database together for rollback.
+- [x] Add a multi-stage Dockerfile for the web checker. Build with Node 24, the lockfile and esbuild. Copy only the bundle, read-only catalog, HTML and a small HTTP adapter into an unprivileged runtime. Use Docker Compose to run the adapter and browser checks without mounting a developer workspace.
+- [x] Run `npm ci --ignore-scripts`, `npm run format:check`, `npm test` and the web type and contract suites on GitHub Actions. Keep the VSIX packaging and host tests in a separate display-enabled job using `npm run pilot`. Verify that sample review and guarded undo still work.
+- [x] Deploy the generated web directory to a Vercel preview. Probe `/api/health`, submit a harmless example and its correction, then promote the same artifact. Keep a previous bundle and its database together for rollback.
 
 **Acceptance** — A clean build produces a matching rule catalog and client. A failed web smoke test blocks promotion. A release drill restores the last passing bundle without changing installed extensions.
+
+**Phase 2 verification** — The web and extension jobs passed, including 99 core tests, packaging, the desktop host and the Compose browser. The protected preview returned one finding and then zero for the correction. The live checker passed Chrome verification. Retain the prior bundled catalog for rollback.
 
 ## Phase 3 · Observability and benchmarking
 
